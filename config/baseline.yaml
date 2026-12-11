@@ -1,0 +1,13 @@
+config_version: baseline-0.1
+
+retrieval:
+  embedder:
+    backend: fastembed
+    model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+    dim: 384
+  chunking:
+    max_chars: 700
+    overlap_chars: 100
+  top_k: 5
+  overfetch_factor: 3
+  corpus: main

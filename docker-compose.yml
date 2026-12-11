@@ -1,0 +1,96 @@
+name: nimbusdesk
+
+services:
+  postgres:
+    image: postgres:16.6
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["pg_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.5
+    ports: ["127.0.0.1:6333:6333"]
+    volumes: ["qdrant_data:/qdrant/storage"]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.64.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4317:4317"
+
+  domain:
+    build:
+      context: .
+      dockerfile: services/domain/Dockerfile
+      target: runtime
+    environment:
+      NIMBUS_TOKEN_ALICE: ${NIMBUS_TOKEN_ALICE}
+      NIMBUS_TOKEN_ANTON: ${NIMBUS_TOKEN_ANTON}
+      NIMBUS_TOKEN_OLGA: ${NIMBUS_TOKEN_OLGA}
+      NIMBUS_TOKEN_BORIS: ${NIMBUS_TOKEN_BORIS}
+      NIMBUS_ADMIN_TOKEN: ${NIMBUS_ADMIN_TOKEN}
+      NIMBUS_TEST_MODE: ${NIMBUS_TEST_MODE:-1}
+    volumes:
+      - ./data/service_state.json:/app/data/service_state.json:ro
+      - domain_data:/data
+    ports: ["127.0.0.1:8001:8001"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build:
+      context: .
+      dockerfile: services/app/Dockerfile
+      target: runtime
+    depends_on:
+      postgres: {condition: service_healthy}
+      qdrant: {condition: service_started}
+      domain: {condition: service_healthy}
+    environment:
+      CONFIG: ${CONFIG:-baseline}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_HOST: postgres
+      QDRANT_URL: http://qdrant:6333
+      NIMBUS_STATE_FILE: /srv/data/service_state.json
+    volumes:
+      - ./data:/srv/data:ro
+      - ./config:/srv/config:ro
+      - fastembed_cache:/cache
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app-test:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: services/app/Dockerfile
+      target: test
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      TEST_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+
+volumes:
+  pg_data:
+  qdrant_data:
+  domain_data:
+  fastembed_cache:
