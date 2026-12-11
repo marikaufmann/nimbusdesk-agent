@@ -15,7 +15,8 @@ COPY data ./data
 CMD ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"]
 
 FROM base AS runtime
-RUN useradd -r -u 10002 nimbus && mkdir -p /cache && chown nimbus /cache
+ENV HOME=/cache HF_HOME=/cache/huggingface
+RUN useradd -r -u 10002 -d /cache nimbus && mkdir -p /cache && chown nimbus /cache
 USER nimbus
 EXPOSE 8000
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
