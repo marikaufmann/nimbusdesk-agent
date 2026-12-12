@@ -66,7 +66,16 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_HOST: postgres
       QDRANT_URL: http://qdrant:6333
+      DOMAIN_URL: http://domain:8001
       NIMBUS_STATE_FILE: /srv/data/service_state.json
+      NIMBUS_TEST_MODE: ${NIMBUS_TEST_MODE:-0}
+      NIMBUS_TOKEN_ALICE: ${NIMBUS_TOKEN_ALICE}
+      NIMBUS_TOKEN_ANTON: ${NIMBUS_TOKEN_ANTON}
+      NIMBUS_TOKEN_OLGA: ${NIMBUS_TOKEN_OLGA}
+      NIMBUS_TOKEN_BORIS: ${NIMBUS_TOKEN_BORIS}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
     volumes:
       - ./data:/srv/data:ro
       - ./config:/srv/config:ro
@@ -86,8 +95,15 @@ services:
       target: test
     depends_on:
       postgres: {condition: service_healthy}
+      domain: {condition: service_healthy}
     environment:
       TEST_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DOMAIN_URL: http://domain:8001
+      NIMBUS_ADMIN_TOKEN: ${NIMBUS_ADMIN_TOKEN}
+      NIMBUS_TOKEN_ALICE: ${NIMBUS_TOKEN_ALICE}
+      NIMBUS_TOKEN_ANTON: ${NIMBUS_TOKEN_ANTON}
+      NIMBUS_TOKEN_OLGA: ${NIMBUS_TOKEN_OLGA}
+      NIMBUS_TOKEN_BORIS: ${NIMBUS_TOKEN_BORIS}
 
 volumes:
   pg_data:

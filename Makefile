@@ -2,7 +2,7 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 K ?= 3
 
-.PHONY: env up down health seed reindex kb-search eval-retrieval test validate-data clean
+.PHONY: env up down health seed reindex kb-search eval-retrieval chat llm-check test validate-data clean
 
 .env:
 	@python3 scripts/gen_env.py
@@ -25,6 +25,12 @@ kb-search: .env
 
 eval-retrieval: .env
 	$(COMPOSE) exec -T -e CONFIG=$(or $(CONFIG),baseline) app python -m app.eval.retrieval_eval --k $(K) --show-misses
+
+chat: .env
+	$(COMPOSE) exec app python -m app.chat --user $(or $(WHO),alice)
+
+llm-check: .env
+	$(COMPOSE) exec -T app python -m app.llm_check
 
 health: .env
 	@./scripts/health.sh

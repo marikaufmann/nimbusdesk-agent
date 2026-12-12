@@ -71,3 +71,60 @@ def index(make_index, corpus):
 
 def doc_ids(result):
     return [h.document_id for h in result.hits]
+
+
+@pytest.fixture
+def cfg():
+    from app.settings import load_config
+    return load_config("baseline")
+
+
+@pytest.fixture(scope="session")
+def storage():
+    from app.storage import Storage
+    s = Storage(DATABASE_URL, stale_after_s=300)
+    s.ensure_schema()
+    return s
+
+
+@pytest.fixture
+def fake_domain():
+    from fakes import FakeDomain
+    return FakeDomain(ROOT / "data" / "service_state.json")
+
+
+@pytest.fixture
+def ns():
+    return "t" + uuid.uuid4().hex[:12]
+
+
+@pytest.fixture
+def make_app(cfg, index, storage, fake_domain):
+    from fastapi.testclient import TestClient
+    from fakes import TOKENS
+
+    from app.auth import Auth
+    from app.domain_client import DomainClient
+    from app.identities import load_identities
+    from app.main import create_app
+
+    clients = []
+
+    def factory(llm, *, limits=None, domain_retries=1):
+        import dataclasses
+        raw = dict(cfg.raw)
+        if limits:
+            raw["limits"] = {**raw["limits"], **limits}
+        local_cfg = dataclasses.replace(cfg, raw=raw)
+        env = {f"NIMBUS_TOKEN_{u.upper()}": t for u, t in TOKENS.items()}
+        app = create_app(cfg=local_cfg, llm=llm, index=index, storage=storage,
+                         domain=DomainClient("http://domain.test", retries=domain_retries,
+                                             transport=fake_domain.transport()),
+                         auth=Auth(load_identities(), env), test_mode=True)
+        client = TestClient(app)
+        clients.append(client)
+        return client
+
+    yield factory
+    for c in clients:
+        c.close()

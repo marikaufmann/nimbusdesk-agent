@@ -30,7 +30,7 @@ def test_unfiltered_search_would_have_leaked(index):
 
 def test_config_loads_and_fingerprint_is_stable():
     a, b = load_config("baseline"), load_config("baseline")
-    assert a.version == "baseline-0.1" and a.fingerprint() == b.fingerprint()
+    assert a.version == "baseline-0.2" and a.fingerprint() == b.fingerprint()
     assert a.retrieval["top_k"] == 5
 
 

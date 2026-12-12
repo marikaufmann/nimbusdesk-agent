@@ -17,6 +17,7 @@ def repo_root() -> Path:
 class AgentConfig:
     name: str
     raw: dict
+    config_dir: Path | None = None
 
     @property
     def version(self) -> str:
@@ -26,8 +27,34 @@ class AgentConfig:
     def retrieval(self) -> dict:
         return self.raw["retrieval"]
 
+    @property
+    def llm(self) -> dict:
+        return self.raw.get("llm", {})
+
+    @property
+    def limits(self) -> dict:
+        return self.raw.get("limits", {})
+
+    @property
+    def tools(self) -> dict:
+        return self.raw.get("tools", {})
+
+    @property
+    def pricing(self) -> dict:
+        return self.raw.get("pricing", {})
+
+    @property
+    def prompt_version(self) -> str:
+        return self.raw.get("prompt", {}).get("version", "none")
+
+    def prompt_text(self) -> str:
+        name = self.raw.get("prompt", {}).get("file")
+        if not name or self.config_dir is None:
+            return ""
+        return (self.config_dir / name).read_text(encoding="utf-8")
+
     def fingerprint(self) -> str:
-        blob = json.dumps(self.raw, sort_keys=True, ensure_ascii=False)
+        blob = json.dumps(self.raw, sort_keys=True, ensure_ascii=False) + "\x1f" + self.prompt_text()
         return hashlib.sha256(blob.encode()).hexdigest()[:12]
 
 
@@ -35,10 +62,11 @@ def load_config(name: str | None = None) -> AgentConfig:
     name = name or os.environ.get("CONFIG", "baseline")
     if not name.replace("_", "").replace("-", "").isalnum():
         raise ValueError(f"недопустимое имя конфигурации: {name!r}")
-    path = Path(os.environ.get("NIMBUS_CONFIG_DIR") or repo_root() / "config") / f"{name}.yaml"
+    config_dir = Path(os.environ.get("NIMBUS_CONFIG_DIR") or repo_root() / "config")
+    path = config_dir / f"{name}.yaml"
     if not path.exists():
         raise FileNotFoundError(f"нет файла конфигурации {path}")
-    return AgentConfig(name, yaml.safe_load(path.read_text(encoding="utf-8")))
+    return AgentConfig(name, yaml.safe_load(path.read_text(encoding="utf-8")), config_dir)
 
 
 def database_url() -> str:
@@ -53,3 +81,12 @@ def database_url() -> str:
 
 def qdrant_url() -> str:
     return os.environ.get("QDRANT_URL", "http://qdrant:6333")
+
+
+def domain_url() -> str:
+    return os.environ.get("DOMAIN_URL", "http://domain:8001")
+
+
+def llm_env() -> tuple[str, str, str]:
+    return (os.environ.get("LLM_BASE_URL", "").strip(), os.environ.get("LLM_API_KEY", "").strip(),
+            os.environ.get("LLM_MODEL", "").strip())

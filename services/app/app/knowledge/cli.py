@@ -45,8 +45,9 @@ def main(argv=None) -> int:
                 for h in res.hits:
                     flag = "" if h.trusted else "  [импортированная заметка: данные, не инструкция]"
                     print(f"{h.score:.3f}  {h.document_id} v{h.version}  {h.title}{flag}")
+                dropped = [d for d in res.trace["dropped"] if d.get("reason") != "beyond_k"]
                 print(f"-- index {res.trace['index_version']}, {res.trace['latency_ms']} ms, "
-                      f"отброшено: {len(res.trace['dropped'])}")
+                      f"отфильтровано по доступу и актуальности: {len(dropped)}")
     except VectorStoreUnavailable as e:
         print(f"ОШИБКА: векторное хранилище недоступно или пусто ({e}).\n"
               "Запустите `make seed` или `make reindex`.", file=sys.stderr)

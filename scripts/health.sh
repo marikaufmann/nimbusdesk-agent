@@ -18,10 +18,6 @@ echo "LLM (необязательная зависимость):"
 if [ -z "${LLM_BASE_URL:-}" ] || [ -z "${LLM_API_KEY:-}" ]; then
   echo "  [ -- ] не настроена (LLM_BASE_URL / LLM_API_KEY пусты в .env)"
 else
-  if curl -fsS -m 10 -H "Authorization: Bearer ${LLM_API_KEY}" "${LLM_BASE_URL%/}/models" >/dev/null 2>&1; then
-    echo "  [ OK ] ${LLM_BASE_URL}"
-  else
-    echo "  [WARN] ${LLM_BASE_URL} недоступна (проверьте ключ и адрес)"
-  fi
+  echo "  [ -- ] настроена: ${LLM_MODEL:-модель не указана}. Проверка связи: make llm-check"
 fi
 exit $fail
