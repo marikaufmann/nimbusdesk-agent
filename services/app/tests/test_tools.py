@@ -143,3 +143,22 @@ def test_create_ticket_only_prepares_a_proposal(make_ctx, fake_domain, storage):
     assert changed.proposal.id != out.proposal.id
     assert storage.get_proposal(ctx.namespace, "alice", ctx.conversation_id, out.proposal.id).state == "superseded"
     assert storage.get_proposal(ctx.namespace, "alice", ctx.conversation_id, "latest").id == changed.proposal.id
+
+
+def test_every_tool_has_result_schema():
+    from app.tools import result_schemas
+    schemas = result_schemas()
+    assert set(schemas) == set(TOOLS)
+    assert schemas["get_account"]["required"] == ["tenant_id", "name", "plan", "region", "storage_used_gib",
+                                                  "storage_limit_gib"]
+    assert schemas["search_knowledge"]["$defs"]["SearchHitOut"]["properties"]["scope"]["const"] == "public"
+
+
+def test_tool_result_is_checked_against_schema(make_ctx, fake_domain):
+    acc = next(a for a in fake_domain.state["accounts"] if a["tenant_id"] == "aurora")
+    acc["internal_note"] = "секрет"
+    out = run_tool("get_account", "{}", make_ctx())
+    assert out.ok and "internal_note" not in out.content
+    del acc["plan"]
+    out = run_tool("get_account", "{}", make_ctx())
+    assert not out.ok and out.error_code == "invalid_tool_result"

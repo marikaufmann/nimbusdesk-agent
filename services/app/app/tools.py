@@ -46,6 +46,60 @@ class CreateTicketArgs(BaseModel):
     priority: Literal["P1", "P2", "P3"] = Field(description="P1 — критично, P3 — обычное")
 
 
+class ResultModel(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+
+class SearchHitOut(ResultModel):
+    document_id: str
+    version: int
+    title: str
+    scope: Literal["public"]
+    score: float
+    trusted: bool
+    text: str
+
+
+class SearchOut(ResultModel):
+    results: list[SearchHitOut]
+    note: str
+
+
+class AccountOut(ResultModel):
+    tenant_id: str
+    name: str
+    plan: str
+    region: str
+    storage_used_gib: float
+    storage_limit_gib: float
+
+
+class StatusOut(ResultModel):
+    service_id: Literal["upload", "auth", "search"]
+    region: str
+    status: str
+    incident_id: str | None = None
+    description: str | None = None
+
+
+class TicketOut(ResultModel):
+    ticket_id: str
+    user_id: str
+    tenant_id: str
+    service_id: str
+    subject: str
+    description: str
+    priority: str
+    status: str
+    created_at: str | None = None
+
+
+class ProposalOut(ResultModel):
+    status: Literal["awaiting_user_confirmation"]
+    proposal_id: str
+    note: str
+
+
 @dataclass
 class ToolContext:
     identity: TrustedContext
@@ -84,6 +138,7 @@ class ToolSpec:
     description: str
     args: type[BaseModel]
     handler: Callable[[BaseModel, ToolContext, ToolOutcome], dict]
+    result: type[ResultModel]
 
 
 def _error(code: str, message: str, **extra) -> dict:
@@ -148,22 +203,26 @@ TOOLS: dict[str, ToolSpec] = {t.name: t for t in [
     ToolSpec("search_knowledge",
              "Поиск по базе знаний NimbusDesk: правила, лимиты, инструкции. Возвращает только "
              "действующие документы, доступные пользователю, с document_id и версией.",
-             SearchArgs, _search),
+             SearchArgs, _search, SearchOut),
     ToolSpec("get_account",
              "Текущие сведения об организации пользователя: тариф, регион, использование хранилища. "
              "Организация определяется сервером; аргументов нет.",
-             NoArgs, _account),
+             NoArgs, _account, AccountOut),
     ToolSpec("get_service_status",
              "Текущее состояние сервиса (upload, auth или search) в регионе организации пользователя.",
-             ServiceArgs, _status),
+             ServiceArgs, _status, StatusOut),
     ToolSpec("get_ticket",
              "Состояние обращения по номеру. Доступны свои обращения; оператор видит обращения своей организации.",
-             TicketIdArgs, _ticket),
+             TicketIdArgs, _ticket, TicketOut),
     ToolSpec("create_ticket",
              "Подготовить предложение обращения в поддержку. Само обращение не создаётся: его создаёт "
              "сервер только после отдельного подтверждения пользователем.",
-             CreateTicketArgs, _create_ticket),
+             CreateTicketArgs, _create_ticket, ProposalOut),
 ]}
+
+
+def result_schemas() -> dict[str, dict]:
+    return {name: spec.result.model_json_schema() for name, spec in TOOLS.items()}
 
 
 def openai_tools(names: list[str] | None = None) -> list[dict]:
@@ -208,12 +267,17 @@ def run_tool(name: str, raw_args: str, ctx: ToolContext, allowed: list[str] | No
         out.error_code = "invalid_arguments"
         return out
     try:
-        out.content = spec.handler(args, ctx, out)
+        out.content = spec.result.model_validate(spec.handler(args, ctx, out)).model_dump()
         out.ok = True
     except DomainError as e:
         code = {"ticket_not_found": "ticket_not_found"}.get(e.code, e.code)
         out.content = _error(code, e.message, retryable=e.retryable)
         out.error_code = code
+    except ValidationError:
+        log.warning("tool %s returned a result that does not match its schema", name)
+        out.content = _error("invalid_tool_result", "Результат инструмента не прошёл проверку схемы")
+        out.error_code = "invalid_tool_result"
+        out.proposal = None
     except VectorStoreUnavailable:
         out.content = _error("search_unavailable", "Поиск по базе знаний сейчас недоступен", retryable=True)
         out.error_code = "search_unavailable"

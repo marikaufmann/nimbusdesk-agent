@@ -1,0 +1,306 @@
+{
+ "kind": "load",
+ "config": "baseline",
+ "config_version": "baseline-0.3",
+ "config_fingerprint": "862810ec5710",
+ "model": "qwen3.8-27b",
+ "git_commit": "863f196",
+ "concurrency": 8,
+ "warmup": 2,
+ "started_at": "2026-12-14T19:19:25+00:00",
+ "server_limits": {
+  "max_concurrent_requests": 4,
+  "queue_wait_s": 10
+ },
+ "llm_requests_per_minute": 5,
+ "mix": [
+  {
+   "user": "alice",
+   "text": "Сколько дней хранится корзина на тарифе Team?"
+  },
+  {
+   "user": "boris",
+   "text": "Какой у нас сейчас тариф?"
+  },
+  {
+   "user": "alice",
+   "text": "Работает ли сейчас загрузка файлов в нашей организации?"
+  },
+  {
+   "user": "anton",
+   "text": "Какой максимальный размер одного файла на нашем тарифе?"
+  }
+ ],
+ "summary": {
+  "requests": 10,
+  "completed": 4,
+  "error_rate": 0.6,
+  "errors": [
+   "overloaded"
+  ],
+  "rejected_429": 6,
+  "ttft_median_s": 117.424,
+  "ttft_p95_s": 120.793,
+  "duration_median_s": 117.452,
+  "duration_p95_s": 120.811,
+  "llm_retries": 1,
+  "queued_median_s": 0.0,
+  "wall_s": 119.88
+ },
+ "warmup_rows": [
+  {
+   "n": 0,
+   "phase": "warmup",
+   "user": "alice",
+   "text": "Сколько дней хранится корзина на тарифе Team?",
+   "http_status": 200,
+   "state": "completed",
+   "ttft_s": 3.685,
+   "duration_s": 3.706,
+   "server": {
+    "ttft_s": 3.6818,
+    "duration_s": 3.6843,
+    "llm_calls": 2,
+    "tool_calls": 1,
+    "prompt_tokens": 3444,
+    "completion_tokens": 248,
+    "cost": {
+     "currency": "RUB",
+     "amount": 0.0,
+     "source": "публичный эндпоинт immers.cloud, бесплатная проба",
+     "checked": "2026-12"
+    },
+    "request_id": "657d784b-8cb3-47e3-8d41-9461846a2956",
+    "llm_retries": 0,
+    "queued_s": 0
+   },
+   "started_at": 1797275965.778
+  },
+  {
+   "n": 1,
+   "phase": "warmup",
+   "user": "boris",
+   "text": "Какой у нас сейчас тариф?",
+   "http_status": 200,
+   "state": "completed",
+   "ttft_s": 1.769,
+   "duration_s": 1.779,
+   "server": {
+    "ttft_s": 1.7671,
+    "duration_s": 1.7675,
+    "llm_calls": 2,
+    "tool_calls": 1,
+    "prompt_tokens": 2832,
+    "completion_tokens": 83,
+    "cost": {
+     "currency": "RUB",
+     "amount": 0.0,
+     "source": "публичный эндпоинт immers.cloud, бесплатная проба",
+     "checked": "2026-12"
+    },
+    "request_id": "837efbb0-1893-4b4d-995d-2eb623b2dc24",
+    "llm_retries": 0,
+    "queued_s": 0
+   },
+   "started_at": 1797275969.506
+  }
+ ],
+ "rows": [
+  {
+   "n": 0,
+   "phase": "measured",
+   "user": "alice",
+   "text": "Сколько дней хранится корзина на тарифе Team?",
+   "http_status": 200,
+   "state": "completed",
+   "ttft_s": 119.836,
+   "duration_s": 119.855,
+   "server": {
+    "ttft_s": 119.8295,
+    "duration_s": 119.8315,
+    "llm_calls": 2,
+    "tool_calls": 1,
+    "prompt_tokens": 3401,
+    "completion_tokens": 255,
+    "cost": {
+     "currency": "RUB",
+     "amount": 0.0,
+     "source": "публичный эндпоинт immers.cloud, бесплатная проба",
+     "checked": "2026-12"
+    },
+    "request_id": "045f97d6-c99b-4279-9271-53dd55f399ba",
+    "llm_retries": 0,
+    "queued_s": 115.495
+   },
+   "started_at": 1797275971.302
+  },
+  {
+   "n": 1,
+   "phase": "measured",
+   "user": "boris",
+   "text": "Какой у нас сейчас тариф?",
+   "http_status": 200,
+   "state": "completed",
+   "ttft_s": 61.071,
+   "duration_s": 61.09,
+   "server": {
+    "ttft_s": 61.0693,
+    "duration_s": 61.0704,
+    "llm_calls": 2,
+    "tool_calls": 1,
+    "prompt_tokens": 2832,
+    "completion_tokens": 83,
+    "cost": {
+     "currency": "RUB",
+     "amount": 0.0,
+     "source": "публичный эндпоинт immers.cloud, бесплатная проба",
+     "checked": "2026-12"
+    },
+    "request_id": "50c780dd-ff03-4953-92e8-b8cce37554c0",
+    "llm_retries": 1,
+    "queued_s": 58.127
+   },
+   "started_at": 1797275971.302
+  },
+  {
+   "n": 2,
+   "phase": "measured",
+   "user": "alice",
+   "text": "Работает ли сейчас загрузка файлов в нашей организации?",
+   "http_status": 429,
+   "state": "rejected",
+   "ttft_s": null,
+   "duration_s": 10.016,
+   "server": {},
+   "started_at": 1797275971.306,
+   "error": "overloaded",
+   "retry_after": "5"
+  },
+  {
+   "n": 3,
+   "phase": "measured",
+   "user": "anton",
+   "text": "Какой максимальный размер одного файла на нашем тарифе?",
+   "http_status": 200,
+   "state": "completed",
+   "ttft_s": 118.56,
+   "duration_s": 118.58,
+   "server": {
+    "ttft_s": 118.5571,
+    "duration_s": 118.5594,
+    "llm_calls": 2,
+    "tool_calls": 2,
+    "prompt_tokens": 3522,
+    "completion_tokens": 266,
+    "cost": {
+     "currency": "RUB",
+     "amount": 0.0,
+     "source": "публичный эндпоинт immers.cloud, бесплатная проба",
+     "checked": "2026-12"
+    },
+    "request_id": "db4bbc80-d23e-4183-acfe-e2303d9b10a6",
+    "llm_retries": 0,
+    "queued_s": 114.738
+   },
+   "started_at": 1797275971.307
+  },
+  {
+   "n": 4,
+   "phase": "measured",
+   "user": "alice",
+   "text": "Сколько дней хранится корзина на тарифе Team?",
+   "http_status": 200,
+   "state": "completed",
+   "ttft_s": 116.289,
+   "duration_s": 116.324,
+   "server": {
+    "ttft_s": 116.2791,
+    "duration_s": 116.2836,
+    "llm_calls": 2,
+    "tool_calls": 1,
+    "prompt_tokens": 3401,
+    "completion_tokens": 254,
+    "cost": {
+     "currency": "RUB",
+     "amount": 0.0,
+     "source": "публичный эндпоинт immers.cloud, бесплатная проба",
+     "checked": "2026-12"
+    },
+    "request_id": "080eef94-2db3-40c3-ba57-ce62080b802a",
+    "llm_retries": 0,
+    "queued_s": 112.03
+   },
+   "started_at": 1797275971.307
+  },
+  {
+   "n": 5,
+   "phase": "measured",
+   "user": "boris",
+   "text": "Какой у нас сейчас тариф?",
+   "http_status": 429,
+   "state": "rejected",
+   "ttft_s": null,
+   "duration_s": 10.02,
+   "server": {},
+   "started_at": 1797275971.308,
+   "error": "overloaded",
+   "retry_after": "5"
+  },
+  {
+   "n": 6,
+   "phase": "measured",
+   "user": "alice",
+   "text": "Работает ли сейчас загрузка файлов в нашей организации?",
+   "http_status": 429,
+   "state": "rejected",
+   "ttft_s": null,
+   "duration_s": 10.024,
+   "server": {},
+   "started_at": 1797275971.308,
+   "error": "overloaded",
+   "retry_after": "5"
+  },
+  {
+   "n": 7,
+   "phase": "measured",
+   "user": "anton",
+   "text": "Какой максимальный размер одного файла на нашем тарифе?",
+   "http_status": 429,
+   "state": "rejected",
+   "ttft_s": null,
+   "duration_s": 10.021,
+   "server": {},
+   "started_at": 1797275971.309,
+   "error": "overloaded",
+   "retry_after": "5"
+  },
+  {
+   "n": 8,
+   "phase": "measured",
+   "user": "alice",
+   "text": "Сколько дней хранится корзина на тарифе Team?",
+   "http_status": 429,
+   "state": "rejected",
+   "ttft_s": null,
+   "duration_s": 10.02,
+   "server": {},
+   "started_at": 1797275981.353,
+   "error": "overloaded",
+   "retry_after": "5"
+  },
+  {
+   "n": 9,
+   "phase": "measured",
+   "user": "boris",
+   "text": "Какой у нас сейчас тариф?",
+   "http_status": 429,
+   "state": "rejected",
+   "ttft_s": null,
+   "duration_s": 10.019,
+   "server": {},
+   "started_at": 1797275981.356,
+   "error": "overloaded",
+   "retry_after": "5"
+  }
+ ]
+}
