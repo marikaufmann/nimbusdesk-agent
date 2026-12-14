@@ -6,7 +6,7 @@ import time
 
 from .llm import ChatClient, LLMError
 from .runtime import CancelToken, Deadline
-from .settings import llm_env, load_config
+from .settings import chat_client_kwargs, llm_env, load_config
 from .tools import openai_tools
 
 
@@ -17,9 +17,7 @@ def main() -> int:
         print(f"Не заполнено в .env: {', '.join(missing)}")
         return 2
     cfg = load_config()
-    client = ChatClient(base, key, model, connect_timeout=float(cfg.llm.get("connect_timeout_s", 5)),
-                        read_timeout=float(cfg.llm.get("read_timeout_s", 60)),
-                        strip_think=bool(cfg.llm.get("strip_think", True)))
+    client = ChatClient(base, key, model, **chat_client_kwargs(cfg.llm))
     extra = cfg.llm.get("extra_body") or {}
     print(f"Адрес: {base}\nМодель: {model}\n")
     failed = False

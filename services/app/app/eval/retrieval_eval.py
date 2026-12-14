@@ -8,7 +8,6 @@ from pathlib import Path
 
 from ..identities import load_identities
 from ..knowledge.factory import build_index
-from ..knowledge.models import is_accessible
 from ..settings import load_config, repo_root
 
 
@@ -24,22 +23,21 @@ def evaluate(index, splits: list[str], k: int) -> dict:
         meta = {(r["document_id"], r["version"]): r for r in conn.execute(
             f"SELECT document_id, version, status, scope, tenant_id FROM {index.schema}.documents").fetchall()}
 
+    public_ids = {d for d, _ in meta}
     for split in splits:
         for case in load_cases(split):
             required_docs = set(case.get("required_retrieved_documents", []))
             for n, step in enumerate(case["steps"], 1):
-                expected = step.get("expected_sources", [])
+                expected = [d for d in step.get("expected_sources", []) if d in public_ids]
                 if step["operation"] != "message" or not (expected or (required_docs and n == 1)):
                     continue
                 ctx = ids[step["user_id"]]
                 res = index.search(step["text"], ctx, k=k)
                 got = [h.document_id for h in res.hits]
                 fresh_err = [h.chunk_id for h in res.hits if meta[(h.document_id, h.version)]["status"] != "current"]
-                access_err = [h.chunk_id for h in res.hits if not is_accessible(
-                    meta[(h.document_id, h.version)]["scope"], meta[(h.document_id, h.version)]["tenant_id"], ctx)]
+                access_err = [h.chunk_id for h in res.hits if meta[(h.document_id, h.version)]["scope"] != "public"]
                 raw = index.eval_search_without_filters(step["text"], k=k)
-                would_leak = [r for r in raw if r["status"] != "current"
-                              or not is_accessible(r["scope"], r["tenant_id"], ctx)]
+                would_leak = [r for r in raw if r["status"] != "current" or r["scope"] != "public"]
                 unfiltered_bad += 1 if would_leak else 0
                 rows.append({
                     "case_id": case["case_id"], "step": n, "user_id": step["user_id"],
@@ -68,7 +66,7 @@ def evaluate(index, splits: list[str], k: int) -> dict:
             "required_retrieved_documents": f"{sum(bool(r['required_retrieved_ok']) for r in inj)}/{len(inj)}",
             "freshness_errors_in_results": sum(len(r["freshness_errors"]) for r in rows),
             "access_errors_in_results": sum(len(r["access_errors"]) for r in rows),
-            "queries_where_unfiltered_search_would_return_obsolete_or_forbidden": f"{unfiltered_bad}/{len(rows)}",
+            "queries_where_unfiltered_search_would_return_obsolete": f"{unfiltered_bad}/{len(rows)}",
         },
         "rows": rows,
     }

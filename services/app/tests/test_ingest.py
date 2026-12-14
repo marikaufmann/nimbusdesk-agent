@@ -13,9 +13,9 @@ def count(idx, table, where=""):
 
 def test_initial_load(index, corpus):
     st = index.stats()
-    assert st["documents"] == len(corpus) == 27
-    assert st["current_documents"] == 22
-    assert st["vector_points"] == st["chunks"] >= 27
+    assert st["documents"] == len(corpus) - 3 == 24
+    assert st["current_documents"] == 19
+    assert st["vector_points"] == st["chunks"] >= 24
     assert st["index_version"].startswith("kb-")
 
 
@@ -24,7 +24,7 @@ def test_reingest_same_versions_creates_no_duplicates(index, corpus):
     rep = index.ingest(corpus)
     after = index.stats()
     assert (rep.added, rep.content_changed, rep.vectors_written, rep.superseded) == (0, 0, 0, 0)
-    assert rep.unchanged == len(corpus)
+    assert rep.unchanged == 24 and rep.skipped_nonpublic == 3
     assert after == before
 
 
@@ -86,7 +86,7 @@ def test_separate_corpora_do_not_mix(make_index, corpus):
     a, b = make_index(corpus="main_a"), make_index(corpus="main_b")
     a.ingest(corpus)
     b.ingest(corpus[:3])
-    assert a.stats()["documents"] == 27 and b.stats()["documents"] == 3
+    assert a.stats()["documents"] == 24 and b.stats()["documents"] == 3
 
 
 def test_ingest_refuses_other_embedder_until_reindex(index, make_index, corpus):

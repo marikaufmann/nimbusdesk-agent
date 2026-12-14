@@ -72,7 +72,7 @@ def test_namespaces_need_test_mode(cfg, index, storage, fake_domain):
     from app.identities import load_identities
     app = create_app(cfg=cfg, llm=None, index=index, storage=storage,
                      domain=DomainClient("http://x", transport=fake_domain.transport()),
-                     auth=Auth(load_identities(), {"NIMBUS_TOKEN_ALICE": "tok-alice"}), test_mode=False)
+                     auth=Auth(load_identities(), {"NIMBUS_TOKEN_ALICE": "tok-alice"}), memory=None, test_mode=False)
     r = TestClient(app).post("/v1/conversations", headers={**auth("alice"), "X-Test-Namespace": "abc"})
     assert r.status_code == 400 and r.json()["error"]["code"] == "namespaces_disabled"
 
@@ -94,7 +94,7 @@ def test_stream_event_order_and_persistence(make_app, ns):
     assert types[0] == "request" and types[-1] == "done"
     assert types.index("status") < types.index("tool_call") < types.index("tool_result") < types.index("text")
     done = events[-1][1]
-    assert done["state"] == "completed" and done["config_version"] == "baseline-0.2" and done["ttft_s"] is not None
+    assert done["state"] == "completed" and done["config_version"] == "baseline-0.3" and done["ttft_s"] is not None
     rid = events[0][1]["request_id"]
     view = client.get(f"/v1/requests/{rid}?trace=1", headers={**auth("alice"), "X-Test-Namespace": ns}).json()
     assert view["state"] == "completed" and view["metrics"]["tool_calls"] == 1 and view["trace"]["name"] == "agent.request"

@@ -10,7 +10,7 @@ K ?= 3
 env: .env
 
 up: .env
-	$(COMPOSE) up -d --build --wait
+	$(COMPOSE) up -d --build --wait --remove-orphans
 	@$(MAKE) --no-print-directory seed
 
 seed: .env
@@ -19,6 +19,7 @@ seed: .env
 
 reindex: .env
 	$(COMPOSE) exec -T app python -m app.knowledge.cli reindex
+	$(COMPOSE) exec -T app python -m app.knowledge.cli reindex-memory
 
 kb-search: .env
 	$(COMPOSE) exec -T app python -m app.knowledge.cli search "$(Q)" --user $(WHO)

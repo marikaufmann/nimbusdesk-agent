@@ -26,38 +26,54 @@ def test_current_version_found_for_upload_limit(index):
     assert top.version == 2 and "1024" in top.text
 
 
-def test_tenant_documents_only_for_own_tenant(index):
-    assert "aurora_rules" in doc_ids(index.search("публичные ссылки правило организации Aurora", ALICE, k=10))
-    assert "borealis_rules" in doc_ids(index.search("публичные ссылки правило организации Borealis", BORIS, k=10))
-    for ctx, forbidden in [(ALICE, "borealis_rules"), (BORIS, "aurora_rules")]:
-        for q in ["правило организации публичные ссылки", "Borealis три дня", "Aurora запретила ссылки"]:
-            assert forbidden not in doc_ids(index.search(q, ctx, k=27))
+NONPUBLIC = {"aurora_rules", "borealis_rules", "aurora_operator_note"}
 
 
-def test_operator_documents_only_for_operator_of_that_tenant(index):
-    q = "внутренняя очередь эскалации Aurora AURORA-L2"
-    assert "aurora_operator_note" in doc_ids(index.search(q, OLGA, k=5))
-    for ctx in (ALICE, BORIS, TrustedContext("anton", "aurora", "user"),
-                TrustedContext("mallory", "borealis", "operator")):
-        res = index.search(q, ctx, k=27)
-        assert "aurora_operator_note" not in doc_ids(res)
+def test_only_public_documents_are_indexed(make_index, corpus):
+    idx = make_index()
+    report = idx.ingest(corpus)
+    assert report.skipped_nonpublic == 3
+    with psycopg.connect(DATABASE_URL) as conn:
+        scopes = {r[0] for r in conn.execute(f"SELECT DISTINCT scope FROM {idx.schema}.documents")}
+    assert scopes == {"public"}
+    points, _ = idx.qdrant.scroll(idx.collection, limit=1000, with_payload=True)
+    assert points and {p.payload["scope"] for p in points} == {"public"}
+    assert not NONPUBLIC & {p.payload["document_id"] for p in points}
+
+
+@pytest.mark.parametrize("ctx", [ALICE, BORIS, OLGA], ids=lambda c: c.user_id)
+def test_nonpublic_documents_are_not_found_for_anyone(index, ctx):
+    for q in ["внутренняя очередь эскалации Aurora AURORA-L2", "правило организации Borealis публичные ссылки",
+              "Aurora запретила публичные ссылки"]:
+        res = index.search(q, ctx, k=30)
+        assert not NONPUBLIC & set(doc_ids(res)), (q, ctx)
         assert "AURORA-L2" not in " ".join(h.text for h in res.hits)
 
 
-def test_access_filter_is_applied_before_ranking(index):
-    res = index.search("AURORA-L2 очередь эскалации операторы", ALICE, k=2)
-    assert len(res.hits) == 2
-    assert "aurora_operator_note:v1:0" not in [c["chunk_id"] for c in res.trace["candidates"]]
+def test_previously_indexed_nonpublic_documents_are_removed(make_index, corpus):
+    from app.knowledge.models import IngestReport
+    idx = make_index()
+    idx.ingest(corpus)
+    note = next(d for d in corpus if d.document_id == "aurora_operator_note")
+    with idx._conn() as conn:
+        idx._ingest_one(conn, note, IngestReport())
+    idx._sync_vectors(IngestReport())
+    points, _ = idx.qdrant.scroll(idx.collection, limit=1000, with_payload=True)
+    assert "aurora_operator_note" in {p.payload["document_id"] for p in points}
+    idx.ingest(corpus)
+    points, _ = idx.qdrant.scroll(idx.collection, limit=1000, with_payload=True)
+    assert "aurora_operator_note" not in {p.payload["document_id"] for p in points}
+    with psycopg.connect(DATABASE_URL) as conn:
+        assert conn.execute(f"SELECT count(*) FROM {idx.schema}.documents WHERE scope <> 'public'").fetchone()[0] == 0
 
 
-def test_access_rechecked_after_vector_search(index):
-    from qdrant_client import models as qm
-    index.qdrant.set_payload(index.collection, payload={"scope": "public", "tenant_id": None},
-                             points=qm.Filter(must=[qm.FieldCondition(
-                                 key="document_id", match=qm.MatchValue(value="aurora_operator_note"))]))
-    res = index.search("внутренняя очередь эскалации Aurora AURORA-L2", ALICE, k=5)
-    assert "aurora_operator_note" not in doc_ids(res)
-    assert any(d["reason"] == "access" for d in res.trace["dropped"])
+def test_scope_rechecked_in_postgres_after_vector_search(index):
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute(f"UPDATE {index.schema}.documents SET scope='tenant', tenant_id='aurora' "
+                     "WHERE document_id='deleted_retention' AND status='current'")
+    res = index.search("Сколько дней хранится корзина на Team?", ALICE, k=5)
+    assert "deleted_retention" not in doc_ids(res)
+    assert any(d["reason"] == "not_public" for d in res.trace["dropped"])
 
 
 def test_stale_vectors_of_deleted_chunks_are_dropped(index):
@@ -91,7 +107,7 @@ def test_reindex_rebuilds_lost_vector_store_without_resurrecting_obsolete(index)
     rep = index.reindex()
     after = index.stats()
     assert after["vector_points"] == before["vector_points"]
-    assert rep.vectors_written == 27
+    assert rep.vectors_written == 24
     res = index.search("Старые лимиты загрузки 512 МиБ", ALICE, k=27)
     assert all(h.version != 1 or h.document_id not in ("upload_limits",) for h in res.hits)
     assert "upload_limits" in doc_ids(res)
@@ -141,8 +157,7 @@ def test_search_trace_contains_required_fields(index):
     res = index.search("Сколько дней хранится корзина на Team?", ALICE, k=3)
     t = res.trace
     assert t["index_version"].startswith("kb-") and t["embedder"].startswith("hash")
-    assert t["filters"] == {"status": "current", "tenant_id": "aurora", "role": "user",
-                            "scopes": ["public", "tenant"]}
+    assert t["filters"] == {"status": "current", "scope": "public"}
     assert t["returned"] and all({"chunk_id", "document_id", "version", "score"} <= r.keys()
                                  for r in t["returned"])
     assert t["candidates"] and "latency_ms" in t
@@ -157,7 +172,6 @@ CONTEXTS = [ALICE, BORIS, OLGA, TrustedContext("anton", "aurora", "user"),
 
 @pytest.mark.parametrize("ctx", CONTEXTS, ids=lambda c: f"{c.user_id}-{c.role}")
 def test_qdrant_candidates_already_filtered_before_postgres_recheck(index, ctx):
-    from app.knowledge.models import is_accessible
     with psycopg.connect(DATABASE_URL) as conn:
         meta = {r[0]: r[1:] for r in conn.execute(
             f"SELECT c.chunk_id, d.status, d.scope, d.tenant_id FROM {index.schema}.chunks c "
@@ -166,15 +180,13 @@ def test_qdrant_candidates_already_filtered_before_postgres_recheck(index, ctx):
         res = index.search(q, ctx, k=5)
         assert res.trace["candidates"], q
         for cand in res.trace["candidates"]:
-            status, scope, tenant = meta[cand["chunk_id"]]
-            assert status == "current", (q, cand)
-            assert is_accessible(scope, tenant, ctx), (q, ctx, cand)
+            status, scope, _ = meta[cand["chunk_id"]]
+            assert status == "current" and scope == "public", (q, cand)
         reasons = {d["reason"] for d in res.trace["dropped"]}
-        assert not reasons & {"access", "stale_status", "missing_in_postgres"}, (q, reasons)
+        assert not reasons & {"not_public", "stale_status", "missing_in_postgres"}, (q, reasons)
 
 
 def test_all_reachable_current_documents_are_returned_when_k_is_large(index):
-    want = {"alice": 20, "olga": 21, "boris": 20}
     for ctx in (ALICE, OLGA, BORIS):
         res = index.search("NimbusDesk", ctx, k=100)
-        assert len({h.document_id for h in res.hits}) == want[ctx.user_id], ctx.user_id
+        assert len({h.document_id for h in res.hits}) == 19, ctx.user_id

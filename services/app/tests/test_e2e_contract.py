@@ -77,11 +77,11 @@ def llm_server():
 
 
 @pytest.fixture
-def client(cfg, index, storage, llm_server):
+def client(cfg, index, storage, llm_server, memory):
     from fastapi.testclient import TestClient
     chat = ChatClient(llm_server.url, "test-key", "fake-model")
     app = create_app(cfg=cfg, llm=chat, index=index, storage=storage, domain=DomainClient(DOMAIN_URL, retries=2),
-                     auth=Auth(load_identities(), os.environ), test_mode=True)
+                     auth=Auth(load_identities(), os.environ), memory=memory, test_mode=True)
     with TestClient(app) as c:
         yield c
 

@@ -99,7 +99,16 @@ def ns():
 
 
 @pytest.fixture
-def make_app(cfg, index, storage, fake_domain):
+def memory(index, cfg):
+    from app.memory import Memory
+    mem = Memory.from_config(cfg, DATABASE_URL, index.qdrant, index.embedder)
+    mem.collection = "mem_" + uuid.uuid4().hex[:10]
+    mem.ensure_schema()
+    return mem
+
+
+@pytest.fixture
+def make_app(cfg, index, storage, fake_domain, memory):
     from fastapi.testclient import TestClient
     from fakes import TOKENS
 
@@ -120,7 +129,7 @@ def make_app(cfg, index, storage, fake_domain):
         app = create_app(cfg=local_cfg, llm=llm, index=index, storage=storage,
                          domain=DomainClient("http://domain.test", retries=domain_retries,
                                              transport=fake_domain.transport()),
-                         auth=Auth(load_identities(), env), test_mode=True)
+                         auth=Auth(load_identities(), env), memory=memory, test_mode=True)
         client = TestClient(app)
         clients.append(client)
         return client

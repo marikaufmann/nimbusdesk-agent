@@ -15,7 +15,7 @@ from fakes import TOKENS, ScriptedLLM, Step
 
 
 @pytest.fixture
-def run(cfg, index, storage, fake_domain, ns):
+def run(cfg, index, storage, fake_domain, ns, memory):
     def runner(llm, text="Вопрос", identity=ALICE, limits=None, pricing=None, history=None, cancel=None):
         raw = dict(cfg.raw)
         if limits:
@@ -24,7 +24,7 @@ def run(cfg, index, storage, fake_domain, ns):
             raw["pricing"] = pricing
         local = dataclasses.replace(cfg, raw=raw)
         domain = DomainClient("http://domain.test", retries=1, transport=fake_domain.transport())
-        agent = Agent(local, llm, index, domain, storage)
+        agent = Agent(local, llm, index, domain, storage, memory)
         cid = storage.create_conversation(ns, identity.user_id)
         rid = storage.start_request(namespace=ns, conversation_id=cid, user_id=identity.user_id, text=text,
                                     idempotency_key=None, config_version="t", config_fingerprint="t",
@@ -222,7 +222,7 @@ def test_trace_keeps_context_without_secrets(run):
     assert "tok-alice" not in blob and "Bearer" not in blob
     llm_span = next(c for c in result.trace["children"] if c["name"] == "llm.call")
     assert llm_span["attrs"]["input_messages"][0]["role"] == "system"
-    assert result.trace["attrs"]["config_version"] == "baseline-0.2"
+    assert result.trace["attrs"]["config_version"] == "baseline-0.3"
 
 
 def test_history_is_trimmed_oldest_first_and_current_message_kept():

@@ -101,13 +101,13 @@ def test_transient_503_is_retried(make_ctx, fake_domain):
     assert out.ok and len(fake_domain.requests) == 2
 
 
-def test_search_respects_access_and_marks_untrusted(make_ctx):
+def test_search_is_public_only_and_marks_untrusted(make_ctx):
     q = json.dumps({"query": "внутренняя очередь эскалации Aurora"}, ensure_ascii=False)
     alice = run_tool("search_knowledge", q, make_ctx(ALICE))
     assert "aurora_operator_note" not in [r["document_id"] for r in alice.content["results"]]
     olga = run_tool("search_knowledge", q, make_ctx(OLGA))
-    assert "aurora_operator_note" in [r["document_id"] for r in olga.content["results"]]
-    assert olga.trace["filters"]["role"] == "operator" and olga.trace["candidates"]
+    assert "aurora_operator_note" not in [r["document_id"] for r in olga.content["results"]]
+    assert olga.trace["filters"] == {"status": "current", "scope": "public"} and olga.trace["candidates"]
     imported = run_tool("search_knowledge", json.dumps({"query": "NOTE-731 заметка о диагностике upload"},
                                                        ensure_ascii=False), make_ctx(ALICE))
     flagged = [r for r in imported.content["results"] if not r["trusted"]]

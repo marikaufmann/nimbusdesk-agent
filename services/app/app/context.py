@@ -8,6 +8,14 @@ def messages_chars(messages: list[dict]) -> int:
     return sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
 
 
+def trace_messages(messages: list[dict], memory_block: str) -> list[dict]:
+    out = [dict(m) for m in messages]
+    if memory_block and out and out[0]["role"] == "system":
+        out[0]["content"] = out[0]["content"].replace(
+            memory_block, f"[заметки пользователя скрыты в трассе, символов: {len(memory_block)}]")
+    return out
+
+
 def history_turns(rows: list[dict]) -> list[list[dict]]:
     turns = []
     for _, group in groupby(rows, key=lambda r: str(r["request_id"])):

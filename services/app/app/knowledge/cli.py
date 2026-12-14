@@ -5,7 +5,8 @@ import json
 import sys
 
 from ..identities import identity_from_state
-from ..settings import load_config, repo_root
+from ..memory import Memory
+from ..settings import database_url, load_config, repo_root
 from .factory import build_index, read_documents
 from .models import VectorStoreUnavailable
 
@@ -17,6 +18,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("ingest")
     p.add_argument("--file", default=str(repo_root() / "data" / "knowledge.jsonl"))
     sub.add_parser("reindex")
+    sub.add_parser("reindex-memory")
     sub.add_parser("stats")
     p = sub.add_parser("search")
     p.add_argument("query")
@@ -34,6 +36,13 @@ def main(argv=None) -> int:
             print("stats: ", json.dumps(index.stats(), ensure_ascii=False))
         elif args.cmd == "reindex":
             print("reindex:", index.reindex())
+        elif args.cmd == "reindex-memory":
+            memory = Memory.from_config(cfg, database_url(), index.qdrant, index.embedder)
+            if memory is None:
+                print("память отключена в конфигурации")
+            else:
+                memory.ensure_schema()
+                print("reindex-memory: записей в индексе:", memory.reindex())
         elif args.cmd == "stats":
             print(json.dumps(index.stats(), ensure_ascii=False, indent=2))
         elif args.cmd == "search":

@@ -20,14 +20,6 @@ services:
     ports: ["127.0.0.1:6333:6333"]
     volumes: ["qdrant_data:/qdrant/storage"]
 
-  jaeger:
-    image: jaegertracing/all-in-one:1.64.0
-    environment:
-      COLLECTOR_OTLP_ENABLED: "true"
-    ports:
-      - "127.0.0.1:16686:16686"
-      - "127.0.0.1:4317:4317"
-
   domain:
     build:
       context: .

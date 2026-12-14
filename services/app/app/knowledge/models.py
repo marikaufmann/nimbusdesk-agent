@@ -47,16 +47,6 @@ class Document:
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def is_accessible(scope: str, doc_tenant: str | None, ctx: TrustedContext) -> bool:
-    if scope == "public":
-        return True
-    if scope == "tenant":
-        return doc_tenant == ctx.tenant_id
-    if scope == "operator":
-        return doc_tenant == ctx.tenant_id and ctx.role == "operator"
-    return False
-
-
 @dataclass(frozen=True)
 class Hit:
     chunk_id: str
@@ -87,11 +77,12 @@ class IngestReport:
     superseded: int = 0
     vectors_written: int = 0
     status_synced: int = 0
+    skipped_nonpublic: int = 0
 
     def __str__(self):
         return (f"added={self.added} unchanged={self.unchanged} content_changed={self.content_changed} "
                 f"superseded={self.superseded} vectors_written={self.vectors_written} "
-                f"status_synced={self.status_synced}")
+                f"status_synced={self.status_synced} skipped_nonpublic={self.skipped_nonpublic}")
 
 
 class VectorStoreUnavailable(RuntimeError):

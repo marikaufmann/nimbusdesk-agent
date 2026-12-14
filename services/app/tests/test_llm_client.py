@@ -202,3 +202,68 @@ def test_cancel_closes_stream():
     with pytest.raises(Cancelled):
         call(client_for(handler), cancel=cancel)
     assert time.monotonic() - started < 3
+
+
+def test_429_without_retry_after_gets_more_retries_and_longer_backoff(monkeypatch):
+    waits = []
+    monkeypatch.setattr(CancelToken, "wait", lambda self, t: waits.append(round(t)) or False)
+    seen = []
+
+    def handler(req):
+        seen.append(1)
+        if len(seen) <= 4:
+            return httpx.Response(429, json={"error": {"code": "rate_limit_exceeded"}})
+        return ok([chunk("ок"), chunk(finish="stop")])
+    result, _ = call(client_for(handler, rate_limit_retries=4, rate_limit_backoff_s=5,
+                                rate_limit_backoff_max_s=30), retries=2, deadline=Deadline(300))
+    assert result.text == "ок" and result.attempts == 5
+    assert waits == [5, 10, 20, 30]
+
+
+def test_5xx_keeps_short_backoff_and_own_retry_count(monkeypatch):
+    waits = []
+    monkeypatch.setattr(CancelToken, "wait", lambda self, t: waits.append(round(t, 1)) or False)
+    count = []
+
+    def handler(req):
+        count.append(1)
+        return httpx.Response(503)
+    with pytest.raises(LLMServerError):
+        call(client_for(handler, rate_limit_retries=4), retries=2, deadline=Deadline(300))
+    assert len(count) == 3 and max(waits) < 2
+
+
+def test_rate_limiter_spaces_requests_within_window():
+    from app.llm import RateLimiter
+    lim = RateLimiter(2, window_s=0.3)
+    cancel, deadline = CancelToken(), Deadline(5)
+    t0 = time.monotonic()
+    assert lim.acquire(cancel, deadline) == 0 and lim.acquire(cancel, deadline) == 0
+    waited = lim.acquire(cancel, deadline)
+    assert waited > 0.2 and time.monotonic() - t0 >= 0.29
+
+
+def test_rate_limiter_respects_deadline_and_cancel():
+    from app.llm import RateLimiter
+    lim = RateLimiter(1, window_s=10)
+    lim.acquire(CancelToken(), Deadline(5))
+    with pytest.raises(LLMRateLimited):
+        lim.acquire(CancelToken(), Deadline(1))
+    cancel = CancelToken()
+    threading.Timer(0.1, cancel.set).start()
+    with pytest.raises(Cancelled):
+        lim.acquire(cancel, Deadline(30))
+
+
+def test_client_waits_for_local_limit_and_reports_queue_time():
+    calls = []
+
+    def handler(req):
+        calls.append(time.monotonic())
+        return ok([chunk("ок"), chunk(finish="stop")])
+    client = client_for(handler, requests_per_minute=1)
+    client.limiter.window_s = 0.3
+    first, _ = call(client)
+    second, _ = call(client)
+    assert first.queued_s == 0 and second.queued_s > 0.1
+    assert calls[1] - calls[0] >= 0.25

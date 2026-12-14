@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .context import build_messages, messages_chars
+from .context import build_messages, messages_chars, trace_messages
 from .domain_client import DomainClient
 from .knowledge.index import KnowledgeIndex
 from .knowledge.models import TrustedContext
@@ -164,7 +164,7 @@ class Agent:
                 with trace.span("llm.call", step=step, model=getattr(self.llm, "model", "unknown"),
                                 prompt_version=cfg.prompt_version, temperature=cfg.llm.get("temperature", 0.0),
                                 max_tokens=cfg.llm.get("max_output_tokens", 700),
-                                input_messages=messages) as sp:
+                                input_messages=trace_messages(messages, memory_block)) as sp:
                     try:
                         res = self.llm.complete(
                             messages, self.tool_schemas, max_tokens=int(cfg.llm.get("max_output_tokens", 700)),
@@ -184,11 +184,12 @@ class Agent:
                         "step": step, "ttft_s": round(res.ttft_s, 4) if res.ttft_s is not None else None,
                         "duration_s": round(res.duration_s, 4), "prompt_tokens": res.usage.prompt_tokens,
                         "completion_tokens": res.usage.completion_tokens, "attempts": res.attempts,
-                        "finish_reason": res.finish_reason, "reasoning_chars": res.reasoning_chars})
+                        "finish_reason": res.finish_reason, "reasoning_chars": res.reasoning_chars,
+                        "queued_s": res.queued_s})
                     sp["attrs"].update(
                         prompt_tokens=res.usage.prompt_tokens, completion_tokens=res.usage.completion_tokens,
                         tokens_estimated=res.usage.estimated, attempts=res.attempts, retries=res.retries,
-                        finish_reason=res.finish_reason, ttft_s=res.ttft_s, output_text=res.text,
+                        queued_s=res.queued_s, finish_reason=res.finish_reason, ttft_s=res.ttft_s, output_text=res.text,
                         tool_calls=[{"name": c.name, "arguments": c.arguments} for c in res.tool_calls],
                         cost=self._cost(res.usage.prompt_tokens, res.usage.completion_tokens))
 

@@ -40,6 +40,10 @@ class AgentConfig:
         return self.raw.get("tools", {})
 
     @property
+    def memory(self) -> dict:
+        return self.raw.get("memory", {})
+
+    @property
     def pricing(self) -> dict:
         return self.raw.get("pricing", {})
 
@@ -85,6 +89,16 @@ def qdrant_url() -> str:
 
 def domain_url() -> str:
     return os.environ.get("DOMAIN_URL", "http://domain:8001")
+
+
+def chat_client_kwargs(llm_cfg: dict) -> dict:
+    return {"connect_timeout": float(llm_cfg.get("connect_timeout_s", 5)),
+            "read_timeout": float(llm_cfg.get("read_timeout_s", 60)),
+            "strip_think": bool(llm_cfg.get("strip_think", True)),
+            "requests_per_minute": int(llm_cfg.get("requests_per_minute", 0)),
+            "rate_limit_retries": int(llm_cfg.get("rate_limit_retries", 2)),
+            "rate_limit_backoff_s": float(llm_cfg.get("rate_limit_backoff_s", 5)),
+            "rate_limit_backoff_max_s": float(llm_cfg.get("rate_limit_backoff_max_s", 30))}
 
 
 def llm_env() -> tuple[str, str, str]:

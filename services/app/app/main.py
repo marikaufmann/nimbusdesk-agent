@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -23,8 +24,10 @@ from .domain_client import DomainClient, DomainError
 from .identities import load_identities
 from .knowledge.factory import build_index
 from .llm import ChatClient
+from .memory import Memory, MemoryFailure
+from .knowledge.models import VectorStoreUnavailable
 from .runtime import CancelToken, Deadline
-from .settings import database_url, domain_url, llm_env, load_config, qdrant_url
+from .settings import chat_client_kwargs, database_url, domain_url, llm_env, load_config, qdrant_url
 from .storage import (ConversationBusy, IdempotencyConflict, IdempotentReplay, NotFound, Storage)
 
 log = logging.getLogger("nimbus.app")
@@ -42,6 +45,20 @@ class ConfirmIn(BaseModel):
     content_hash: str
 
 
+class MemoryIn(BaseModel):
+    key: str
+    value: str
+
+
+class MemoryValueIn(BaseModel):
+    value: str
+
+
+class FaultIn(BaseModel):
+    type: str
+    count: int = 1
+
+
 def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -56,7 +73,7 @@ def done_payload(request_id: str, cfg, result: RunResult) -> dict:
 
 
 def create_app(*, cfg=None, llm="env", index=None, domain=None, storage=None, auth=None,
-               test_mode: bool | None = None) -> FastAPI:
+               memory="auto", test_mode: bool | None = None) -> FastAPI:
     cfg = cfg or load_config()
     limits = cfg.limits
     test_mode = (os.environ.get("NIMBUS_TEST_MODE") == "1") if test_mode is None else test_mode
@@ -66,20 +83,25 @@ def create_app(*, cfg=None, llm="env", index=None, domain=None, storage=None, au
         base, key, model = llm_env()
         llm = None
         if base and key and model:
-            lc = cfg.llm
-            llm = ChatClient(base, key, model, connect_timeout=float(lc.get("connect_timeout_s", 5)),
-                             read_timeout=float(lc.get("read_timeout_s", 60)),
-                             strip_think=bool(lc.get("strip_think", True)))
+            llm = ChatClient(base, key, model, **chat_client_kwargs(cfg.llm))
     if index is None:
         index = build_index(cfg)
     if domain is None:
         dc = cfg.tools.get("domain", {})
         domain = DomainClient(domain_url(), connect_timeout=float(dc.get("connect_timeout_s", 2)),
                               read_timeout=float(dc.get("read_timeout_s", 5)), retries=int(dc.get("retries", 2)))
-    agent = Agent(cfg, llm, index, domain, storage) if llm is not None else None
+    if memory == "auto":
+        memory = Memory.from_config(cfg, database_url(), index.qdrant, index.embedder)
+    agent = Agent(cfg, llm, index, domain, storage, memory) if llm is not None else None
 
     storage.ensure_schema()
     storage.recover_interrupted()
+    if memory is not None:
+        memory.ensure_schema()
+        try:
+            memory.sync_pending()
+        except Exception:
+            log.warning("память: не удалось досинхронизировать индекс при старте", exc_info=True)
 
     gate = threading.BoundedSemaphore(int(limits.get("max_concurrent_requests", 4)))
     workers = ThreadPoolExecutor(max_workers=int(limits.get("max_concurrent_requests", 4)) + 4,
@@ -92,6 +114,7 @@ def create_app(*, cfg=None, llm="env", index=None, domain=None, storage=None, au
     app.state.storage = storage
     app.state.agent = agent
     app.state.running = running
+    app.state.memory = memory
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError):
@@ -370,5 +393,55 @@ def create_app(*, cfg=None, llm="env", index=None, domain=None, storage=None, au
         return JSONResponse(status_code=201, content={
             "proposal_id": prop.id, "state": "confirmed", "ticket": ticket, "replayed": False,
             "recovered_after_lost_response": domain_replay})
+
+    def need_memory() -> Memory:
+        if memory is None:
+            raise ApiError(503, "memory_disabled", "Память отключена в конфигурации")
+        return memory
+
+    def memory_call(fn, *args):
+        mem = need_memory()
+        try:
+            return getattr(mem, fn)(*args)
+        except MemoryFailure as e:
+            raise ApiError(e.status, e.code, str(e))
+        except VectorStoreUnavailable:
+            raise ApiError(503, "vector_store_unavailable", "Векторное хранилище памяти недоступно")
+
+    @app.post("/v1/memory", status_code=201)
+    def memory_save(body: MemoryIn, p: Principal = Depends(principal), ns: str = Depends(namespace)):
+        return memory_call("save", ns, p.identity.user_id, body.key, body.value)
+
+    @app.get("/v1/memory")
+    def memory_find(query: str | None = None, limit: int = 3, p: Principal = Depends(principal),
+                    ns: str = Depends(namespace)):
+        if not query:
+            return {"items": memory_call("list_active", ns, p.identity.user_id)}
+        items, trace = memory_call("search", ns, p.identity.user_id, query, max(1, min(limit, 10)))
+        return {"items": items, "search": trace}
+
+    @app.get("/v1/memory/{key}")
+    def memory_get(key: str, p: Principal = Depends(principal), ns: str = Depends(namespace)):
+        return memory_call("get", ns, p.identity.user_id, key)
+
+    @app.put("/v1/memory/{key}")
+    def memory_update(key: str, body: MemoryValueIn, p: Principal = Depends(principal),
+                      ns: str = Depends(namespace)):
+        return memory_call("update", ns, p.identity.user_id, key, body.value)
+
+    @app.delete("/v1/memory/{key}")
+    def memory_delete(key: str, p: Principal = Depends(principal), ns: str = Depends(namespace)):
+        return memory_call("delete", ns, p.identity.user_id, key)
+
+    @app.post("/_test/faults", status_code=204)
+    def inject_fault(body: FaultIn, x_admin_token: str | None = Header(default=None)):
+        expected = os.environ.get("NIMBUS_ADMIN_TOKEN", "")
+        if not test_mode or not expected or not hmac.compare_digest(
+                (x_admin_token or "").encode(), expected.encode()):
+            raise ApiError(404, "not_found", "Not Found")
+        try:
+            need_memory().inject_fault(body.type, body.count)
+        except ValueError as e:
+            raise ApiError(422, "invalid_fault", str(e))
 
     return app

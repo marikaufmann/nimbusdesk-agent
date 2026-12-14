@@ -15,7 +15,7 @@ from qdrant_client import models as qm
 from .chunking import chunk_text
 from .embedders import Embedder
 from .models import (CORPUS_RE, Document, Hit, IngestReport, SearchResult, TrustedContext,
-                     VectorStoreUnavailable, is_accessible)
+                     VectorStoreUnavailable)
 
 log = logging.getLogger("nimbus.knowledge")
 POINT_NS = uuid.UUID("6f1c7c0e-1b0a-4a55-9d3a-5b1d3a9c2e11")
@@ -135,8 +135,16 @@ class KnowledgeIndex:
             if not stored:
                 conn.execute(f"INSERT INTO {s}.meta(key, value) VALUES ('config', %s)",
                              (json.dumps(self._fingerprint()),))
-            for doc in sorted(docs, key=lambda d: (d.document_id, d.version)):
+            public = [d for d in docs if d.scope == "public"]
+            report.skipped_nonpublic = len(docs) - len(public)
+            for doc in sorted(public, key=lambda d: (d.document_id, d.version)):
                 self._ingest_one(conn, doc, report)
+            removed = conn.execute(
+                f"DELETE FROM {s}.documents WHERE scope <> 'public' RETURNING document_id, version").fetchall()
+        self._ensure_collection()
+        for r in removed:
+            self._q(self.qdrant.delete, self.collection,
+                    points_selector=qm.FilterSelector(filter=self._doc_filter(r["document_id"], r["version"])))
         self._sync_vectors(report)
         self._update_index_version()
         return report
@@ -272,27 +280,18 @@ class KnowledgeIndex:
         self._update_index_version()
         return report
 
-    def _access_filter(self, ctx: TrustedContext) -> qm.Filter:
-        allowed = [
-            qm.FieldCondition(key="scope", match=qm.MatchValue(value="public")),
-            qm.Filter(must=[
-                qm.FieldCondition(key="scope", match=qm.MatchValue(value="tenant")),
-                qm.FieldCondition(key="tenant_id", match=qm.MatchValue(value=ctx.tenant_id))]),
-        ]
-        if ctx.role == "operator":
-            allowed.append(qm.Filter(must=[
-                qm.FieldCondition(key="scope", match=qm.MatchValue(value="operator")),
-                qm.FieldCondition(key="tenant_id", match=qm.MatchValue(value=ctx.tenant_id))]))
+    @staticmethod
+    def _search_filter() -> qm.Filter:
         return qm.Filter(must=[
             qm.FieldCondition(key="status", match=qm.MatchValue(value="current")),
-            qm.Filter(should=allowed),
+            qm.FieldCondition(key="scope", match=qm.MatchValue(value="public")),
         ])
 
     def search(self, query: str, ctx: TrustedContext, k: int = 5,
                min_score: float | None = None) -> SearchResult:
         t0 = time.perf_counter()
         vec = self.embedder.embed_query(query)
-        flt = self._access_filter(ctx)
+        flt = self._search_filter()
         points = self._q(self.qdrant.query_points, self.collection, query=vec, query_filter=flt,
                          limit=k * self.overfetch_factor, with_payload=True).points
         cands = [(p.payload["chunk_id"], float(p.score)) for p in points]
@@ -319,8 +318,8 @@ class KnowledgeIndex:
                 reason = "missing_in_postgres"
             elif r["status"] != "current":
                 reason = "stale_status"
-            elif not is_accessible(r["scope"], r["tenant_id"], ctx):
-                reason = "access"
+            elif r["scope"] != "public":
+                reason = "not_public"
             elif min_score is not None and score < min_score:
                 reason = "below_min_score"
             elif len(hits) >= k:
@@ -333,8 +332,7 @@ class KnowledgeIndex:
         trace = {
             "query": query, "k": k, "index_version": index_version, "embedder": self.embedder.id,
             "collection": self.collection,
-            "filters": {"status": "current", "tenant_id": ctx.tenant_id, "role": ctx.role,
-                        "scopes": ["public", "tenant"] + (["operator"] if ctx.role == "operator" else [])},
+            "filters": {"status": "current", "scope": "public"},
             "candidates": [{"chunk_id": c, "score": round(sc, 4)} for c, sc in cands],
             "returned": [{"chunk_id": h.chunk_id, "document_id": h.document_id, "version": h.version,
                           "score": round(h.score, 4)} for h in hits],

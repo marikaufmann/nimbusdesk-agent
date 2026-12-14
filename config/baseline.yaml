@@ -1,4 +1,4 @@
-config_version: baseline-0.2
+config_version: baseline-0.3
 
 prompt:
   version: agent-v1
@@ -12,6 +12,10 @@ llm:
   connect_timeout_s: 5
   read_timeout_s: 60
   max_retries: 2
+  requests_per_minute: 20
+  rate_limit_retries: 4
+  rate_limit_backoff_s: 5
+  rate_limit_backoff_max_s: 30
 
 limits:
   max_steps: 6
@@ -32,6 +36,16 @@ tools:
     connect_timeout_s: 2
     read_timeout_s: 5
     retries: 2
+
+memory:
+  enabled: true
+  collection: user_memory
+  top_k: 3
+  small_store: 3
+  max_value_chars: 500
+  max_items: 100
+  overfetch_factor: 3
+  context_chars: 1200
 
 pricing:
   currency: RUB

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import random
+import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 
 import httpx
@@ -75,6 +77,7 @@ class LLMResult:
     attempts: int = 1
     retries: list[dict] = field(default_factory=list)
     reasoning_chars: int = 0
+    queued_s: float = 0.0
 
 
 def estimate_tokens(text: str) -> int:
@@ -155,9 +158,43 @@ def _status_error(resp: httpx.Response) -> LLMError:
     return LLMBadRequest(f"{status}: {snippet}", status=status)
 
 
+class RateLimiter:
+    def __init__(self, per_minute: int, window_s: float = 60.0):
+        self.per_minute = per_minute
+        self.window_s = window_s
+        self._sent: deque = deque()
+        self._lock = threading.Lock()
+
+    def acquire(self, cancel: CancelToken, deadline: Deadline) -> float:
+        if self.per_minute <= 0:
+            return 0.0
+        waited = 0.0
+        while True:
+            with self._lock:
+                now = time.monotonic()
+                while self._sent and now - self._sent[0] >= self.window_s:
+                    self._sent.popleft()
+                if len(self._sent) < self.per_minute:
+                    self._sent.append(now)
+                    return round(waited, 3)
+                wait = self.window_s - (now - self._sent[0]) + 0.01
+            if wait >= deadline.remaining():
+                raise LLMRateLimited("локальный лимит запросов к модели: не хватает времени до дедлайна")
+            if cancel.wait(wait):
+                raise Cancelled()
+            waited += wait
+
+
 class ChatClient:
     def __init__(self, base_url: str, api_key: str, model: str, *, connect_timeout: float = 5.0,
-                 read_timeout: float = 60.0, strip_think: bool = True, transport=None):
+                 read_timeout: float = 60.0, strip_think: bool = True, transport=None,
+                 requests_per_minute: int = 0, backoff_base_s: float = 0.5, backoff_max_s: float = 4.0,
+                 rate_limit_retries: int = 2, rate_limit_backoff_s: float = 5.0,
+                 rate_limit_backoff_max_s: float = 30.0):
+        self.limiter = RateLimiter(requests_per_minute)
+        self.backoff_base_s, self.backoff_max_s = backoff_base_s, backoff_max_s
+        self.rate_limit_retries = rate_limit_retries
+        self.rate_limit_backoff_s, self.rate_limit_backoff_max_s = rate_limit_backoff_s, rate_limit_backoff_max_s
         self.base_url = base_url
         self.api_key = api_key
         self.model = model
@@ -175,6 +212,7 @@ class ChatClient:
                  deadline: Deadline, max_retries: int = 2) -> LLMResult:
         retries: list[dict] = []
         emitted = [False]
+        queued = 0.0
 
         def deliver(piece: str) -> None:
             emitted[0] = True
@@ -184,20 +222,28 @@ class ChatClient:
         while True:
             attempt += 1
             try:
+                queued += self.limiter.acquire(cancel, deadline)
                 result = self._once(messages, tools, max_tokens, temperature, extra_body, deliver,
                                     cancel, deadline)
                 result.attempts = attempt
                 result.retries = retries
+                result.queued_s = round(queued, 3)
                 return result
             except LLMError as e:
                 e.attempts = attempt
                 e.retries = retries
                 if cancel.is_set():
                     raise Cancelled()
-                if not e.retryable or emitted[0] or attempt > max_retries:
+                limited = isinstance(e, LLMRateLimited)
+                allowed = max(max_retries, self.rate_limit_retries) if limited else max_retries
+                if not e.retryable or emitted[0] or attempt > allowed:
                     raise
-                wait = e.retry_after if e.retry_after is not None else min(0.5 * 2 ** (attempt - 1), 4.0)
-                wait = min(wait, 10.0) + random.uniform(0, 0.1)
+                if limited:
+                    base, cap = self.rate_limit_backoff_s, self.rate_limit_backoff_max_s
+                else:
+                    base, cap = self.backoff_base_s, self.backoff_max_s
+                wait = e.retry_after if e.retry_after is not None else base * 2 ** (attempt - 1)
+                wait = min(wait, cap) + random.uniform(0, 0.1)
                 if wait >= deadline.remaining():
                     raise
                 retries.append({"attempt": attempt, "error": e.code, "status": e.status,

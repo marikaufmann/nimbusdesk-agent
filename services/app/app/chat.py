@@ -74,6 +74,34 @@ def confirm(http: httpx.Client, url: str, headers: dict, cid: str, state: dict) 
         print(f"[ошибка {r.status_code}] {err.get('code')}: {err.get('message')}")
 
 
+def memory_command(http: httpx.Client, url: str, headers: dict, text: str) -> None:
+    cmd, _, rest = text.partition(" ")
+    key, _, value = rest.strip().partition(" ")
+    if cmd == "/memory":
+        r = http.get(f"{url}/v1/memory", headers=headers)
+    elif cmd == "/remember" and key and value:
+        r = http.post(f"{url}/v1/memory", json={"key": key, "value": value.strip()}, headers=headers)
+    elif cmd == "/update" and key and value:
+        r = http.put(f"{url}/v1/memory/{key}", json={"value": value.strip()}, headers=headers)
+    elif cmd == "/forget" and key:
+        r = http.delete(f"{url}/v1/memory/{key}", headers=headers)
+    else:
+        print("Формат: /remember ключ значение, /update ключ значение, /forget ключ, /memory")
+        return
+    body = r.json()
+    if r.status_code >= 400:
+        err = body.get("error", {})
+        print(f"[ошибка {r.status_code}] {err.get('code')}: {err.get('message')}")
+    elif cmd == "/memory":
+        for it in body["items"]:
+            print(f"  {it['key']} (v{it['version']}): {it['value']}")
+        if not body["items"]:
+            print("  память пуста")
+    else:
+        state = "удалён" if body["deleted"] else "сохранён"
+        print(f"  {body['key']} {state}, версия {body['version']}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Консольный чат с агентом поддержки")
     parser.add_argument("--user", required=True, choices=["alice", "anton", "olga", "boris"])
@@ -87,7 +115,7 @@ def main() -> int:
     with httpx.Client(timeout=httpx.Timeout(10, read=180)) as http:
         cid = http.post(f"{args.url}/v1/conversations", headers=headers).json()["conversation_id"]
         state: dict = {}
-        print(f"Диалог {cid} от имени {args.user}. Команды: /confirm, /new, /quit. Ctrl+C во время ответа отменяет запрос.")
+        print(f"Диалог {cid} от имени {args.user}. Команды: /confirm, /new, /remember, /update, /forget, /memory, /quit. Ctrl+C во время ответа отменяет запрос.")
         while True:
             try:
                 text = input("\n> ").strip()
@@ -104,6 +132,8 @@ def main() -> int:
                 print(f"Новый диалог {cid}")
             elif text == "/confirm":
                 confirm(http, args.url, headers, cid, state)
+            elif text.split(" ", 1)[0] in ("/remember", "/update", "/forget", "/memory"):
+                memory_command(http, args.url, headers, text)
             else:
                 stream_message(http, args.url, headers, cid, text, state)
 

@@ -9,7 +9,6 @@ check() {
 echo "Обязательные зависимости:"
 check "PostgreSQL"                    "docker compose exec -T postgres pg_isready -U ${POSTGRES_USER:-nimbus}"
 check "Qdrant (:6333)"                "curl -fsS http://127.0.0.1:6333/readyz"
-check "Jaeger UI (:16686)"            "curl -fsS http://127.0.0.1:16686/"
 check "Сервис NimbusDesk (:8001)"     "curl -fsS http://127.0.0.1:8001/healthz"
 check "NimbusDesk: токен alice работает" \
       "curl -fsS -H 'Authorization: Bearer ${NIMBUS_TOKEN_ALICE:-}' http://127.0.0.1:8001/v1/account"
