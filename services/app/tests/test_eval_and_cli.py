@@ -44,3 +44,17 @@ def test_cli_search_exits_with_code_3_when_qdrant_is_down(monkeypatch, capsys):
     monkeypatch.setenv("QDRANT_URL", "http://127.0.0.1:1")
     assert cli.main(["search", "лимит файла", "--user", "alice"]) == 3
     assert "make seed" in capsys.readouterr().err
+
+
+def test_candidate_differs_from_baseline_in_one_setting():
+    base, cand = load_config("baseline"), load_config("candidate")
+
+    def flat(d, prefix=""):
+        out = {}
+        for k, v in d.items():
+            out.update(flat(v, f"{prefix}{k}.") if isinstance(v, dict) else {f"{prefix}{k}": v})
+        return out
+    a, b = flat(base.raw), flat(cand.raw)
+    diff = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+    assert diff == ["config_version", "retrieval.prefetch"]
+    assert cand.prompt_text() == base.prompt_text() and cand.fingerprint() != base.fingerprint()

@@ -86,6 +86,14 @@ class FakeDomain:
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         self.requests.append((request.method, path))
+        if path.startswith("/_test/"):
+            if request.headers.get("x-admin-token") != "adm":
+                return self._err(401, "unauthorized", "нужен админский токен")
+            if path == "/_test/tickets":
+                return self._json(200, {"tickets": self.state["tickets"] + self.created})
+            if path == "/_test/faults":
+                self.lose_response_once = json.loads(request.content)["type"] == "lost_write_response_once"
+            return self._json(200, {})
         if self.fail_always:
             return httpx.Response(503, json={"error": {"code": "service_unavailable", "message": "x"}})
         token = request.headers.get("authorization", "").removeprefix("Bearer ")

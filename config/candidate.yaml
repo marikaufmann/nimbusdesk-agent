@@ -1,0 +1,5 @@
+extends: baseline
+config_version: candidate-0.1
+
+retrieval:
+  prefetch: true

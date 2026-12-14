@@ -12,8 +12,8 @@ llm:
   connect_timeout_s: 5
   read_timeout_s: 60
   max_retries: 2
-  requests_per_minute: 20
-  rate_limit_retries: 4
+  requests_per_minute: 5
+  rate_limit_retries: 6
   rate_limit_backoff_s: 5
   rate_limit_backoff_max_s: 30
 
@@ -25,7 +25,7 @@ limits:
   max_tool_result_chars: 3500
   max_user_message_chars: 2000
   history_turns: 6
-  request_deadline_s: 120
+  request_deadline_s: 180
   max_concurrent_requests: 4
   queue_wait_s: 10
   stale_request_s: 300
@@ -41,7 +41,7 @@ memory:
   enabled: true
   collection: user_memory
   top_k: 3
-  small_store: 3
+  small_store: 0
   max_value_chars: 500
   max_items: 100
   overfetch_factor: 3
@@ -65,4 +65,4 @@ retrieval:
   top_k: 5
   overfetch_factor: 3
   corpus: main
-  query_expansion: none
+  prefetch: false

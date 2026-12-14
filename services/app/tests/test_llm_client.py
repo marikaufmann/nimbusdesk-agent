@@ -267,3 +267,17 @@ def test_client_waits_for_local_limit_and_reports_queue_time():
     second, _ = call(client)
     assert first.queued_s == 0 and second.queued_s > 0.1
     assert calls[1] - calls[0] >= 0.25
+
+
+def test_retry_after_zero_still_waits_one_second(monkeypatch):
+    waits = []
+    monkeypatch.setattr(CancelToken, "wait", lambda self, t: waits.append(round(t)) or False)
+    seen = []
+
+    def handler(req):
+        seen.append(1)
+        if len(seen) == 1:
+            return httpx.Response(429, headers={"Retry-After": "0"})
+        return ok([chunk("ок"), chunk(finish="stop")])
+    result, _ = call(client_for(handler))
+    assert result.text == "ок" and waits == [1]

@@ -1,3 +1,21 @@
+x-app-env: &app-env
+  CONFIG: ${CONFIG:-baseline}
+  POSTGRES_USER: ${POSTGRES_USER}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+  POSTGRES_DB: ${POSTGRES_DB}
+  POSTGRES_HOST: postgres
+  QDRANT_URL: http://qdrant:6333
+  DOMAIN_URL: http://domain:8001
+  NIMBUS_STATE_FILE: /srv/data/service_state.json
+  NIMBUS_TEST_MODE: ${NIMBUS_TEST_MODE:-0}
+  NIMBUS_TOKEN_ALICE: ${NIMBUS_TOKEN_ALICE}
+  NIMBUS_TOKEN_ANTON: ${NIMBUS_TOKEN_ANTON}
+  NIMBUS_TOKEN_OLGA: ${NIMBUS_TOKEN_OLGA}
+  NIMBUS_TOKEN_BORIS: ${NIMBUS_TOKEN_BORIS}
+  LLM_BASE_URL: ${LLM_BASE_URL:-}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_MODEL: ${LLM_MODEL:-}
+
 name: nimbusdesk
 
 services:
@@ -52,22 +70,7 @@ services:
       qdrant: {condition: service_started}
       domain: {condition: service_healthy}
     environment:
-      CONFIG: ${CONFIG:-baseline}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_HOST: postgres
-      QDRANT_URL: http://qdrant:6333
-      DOMAIN_URL: http://domain:8001
-      NIMBUS_STATE_FILE: /srv/data/service_state.json
-      NIMBUS_TEST_MODE: ${NIMBUS_TEST_MODE:-0}
-      NIMBUS_TOKEN_ALICE: ${NIMBUS_TOKEN_ALICE}
-      NIMBUS_TOKEN_ANTON: ${NIMBUS_TOKEN_ANTON}
-      NIMBUS_TOKEN_OLGA: ${NIMBUS_TOKEN_OLGA}
-      NIMBUS_TOKEN_BORIS: ${NIMBUS_TOKEN_BORIS}
-      LLM_BASE_URL: ${LLM_BASE_URL:-}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-}
+      <<: *app-env
     volumes:
       - ./data:/srv/data:ro
       - ./config:/srv/config:ro
@@ -78,6 +81,26 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  runner:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: services/app/Dockerfile
+      target: runtime
+    depends_on:
+      postgres: {condition: service_healthy}
+      qdrant: {condition: service_started}
+      domain: {condition: service_healthy}
+    environment:
+      <<: *app-env
+      NIMBUS_ADMIN_TOKEN: ${NIMBUS_ADMIN_TOKEN}
+      GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    volumes:
+      - ./data:/srv/data:ro
+      - ./config:/srv/config:ro
+      - ./results:/srv/results:ro
+      - fastembed_cache:/cache
 
   app-test:
     profiles: ["test"]

@@ -70,7 +70,18 @@ def load_config(name: str | None = None) -> AgentConfig:
     path = config_dir / f"{name}.yaml"
     if not path.exists():
         raise FileNotFoundError(f"нет файла конфигурации {path}")
-    return AgentConfig(name, yaml.safe_load(path.read_text(encoding="utf-8")), config_dir)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    parent = raw.pop("extends", None)
+    if parent:
+        raw = merge(load_config(parent).raw, raw)
+    return AgentConfig(name, raw, config_dir)
+
+
+def merge(base: dict, override: dict) -> dict:
+    out = dict(base)
+    for key, value in override.items():
+        out[key] = merge(base[key], value) if isinstance(value, dict) and isinstance(base.get(key), dict) else value
+    return out
 
 
 def database_url() -> str:

@@ -1,8 +1,15 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 K ?= 3
+CONFIG ?= baseline
+SPLIT ?= eval
+CONCURRENCY ?= 1
+REQUESTS ?= 10
+STAMP := $(shell date +%Y%m%d-%H%M%S)
+GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)$(shell git diff --quiet HEAD 2>/dev/null || echo -dirty)
+RUNNER = GIT_COMMIT=$(GIT_COMMIT) $(COMPOSE) --profile tools run --rm -T runner
 
-.PHONY: env up down health seed reindex kb-search eval-retrieval chat llm-check test validate-data clean
+.PHONY: env up down health seed reindex kb-search eval-retrieval runner-image eval eval-summary compare load chat llm-check test release-check validate-data clean
 
 .env:
 	@python3 scripts/gen_env.py
@@ -25,7 +32,26 @@ kb-search: .env
 	$(COMPOSE) exec -T app python -m app.knowledge.cli search "$(Q)" --user $(WHO)
 
 eval-retrieval: .env
-	$(COMPOSE) exec -T -e CONFIG=$(or $(CONFIG),baseline) app python -m app.eval.retrieval_eval --k $(K) --show-misses
+	$(COMPOSE) exec -T -e CONFIG=$(CONFIG) app python -m app.eval.retrieval_eval --k $(K) --show-misses
+
+runner-image: .env
+	$(COMPOSE) --profile tools build runner
+
+eval: runner-image
+	@mkdir -p results
+	$(RUNNER) python -m app.eval.run --config $(CONFIG) --split $(SPLIT) > results/eval-$(CONFIG)-$(SPLIT)-$(STAMP).json
+	@echo "сохранено: results/eval-$(CONFIG)-$(SPLIT)-$(STAMP).json"
+
+eval-summary: runner-image
+	$(RUNNER) python -m app.eval.run --summary /srv/$(FILE)
+
+compare: runner-image
+	$(RUNNER) python -m app.eval.compare /srv/$(BASE) /srv/$(CAND)
+
+load: runner-image
+	@mkdir -p results
+	$(RUNNER) python -m app.eval.load --config $(CONFIG) --concurrency $(CONCURRENCY) --requests $(REQUESTS) > results/load-$(CONFIG)-c$(CONCURRENCY)-$(STAMP).json
+	@echo "сохранено: results/load-$(CONFIG)-c$(CONCURRENCY)-$(STAMP).json"
 
 chat: .env
 	$(COMPOSE) exec app python -m app.chat --user $(or $(WHO),alice)
@@ -43,6 +69,8 @@ test: .env
 
 validate-data:
 	python3 tools/validate_data.py
+
+release-check: test
 
 down: .env
 	$(COMPOSE) down

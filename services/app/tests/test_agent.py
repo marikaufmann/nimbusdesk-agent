@@ -16,8 +16,11 @@ from fakes import TOKENS, ScriptedLLM, Step
 
 @pytest.fixture
 def run(cfg, index, storage, fake_domain, ns, memory):
-    def runner(llm, text="Вопрос", identity=ALICE, limits=None, pricing=None, history=None, cancel=None):
+    def runner(llm, text="Вопрос", identity=ALICE, limits=None, pricing=None, history=None, cancel=None,
+               retrieval=None):
         raw = dict(cfg.raw)
+        if retrieval:
+            raw["retrieval"] = {**raw["retrieval"], **retrieval}
         if limits:
             raw["limits"] = {**raw["limits"], **limits}
         if pricing:
@@ -249,3 +252,37 @@ def test_incomplete_turns_are_not_in_context():
 def test_memory_block_goes_into_system_message_only():
     msgs, _ = build_messages("SYS", "Заметки пользователя: ...", [], "вопрос", max_chars=4000, max_turns=3)
     assert msgs[0]["content"].endswith("Заметки пользователя: ...") and len(msgs) == 2
+
+
+def test_prefetch_puts_search_results_before_first_model_call(run):
+    llm = ScriptedLLM([Step(text="Корзина на Team хранит файлы 30 дней [deleted_retention v2].")])
+    result, events, _ = run(llm, "Сколько дней хранится корзина на тарифе Team?", retrieval={"prefetch": True})
+    assert result.state == "completed" and result.metrics["llm_calls"] == 1
+    first = llm.calls[0]
+    assert [m["role"] for m in first[1:]] == ["user", "assistant", "tool"]
+    assert first[2]["tool_calls"][0]["function"]["name"] == "search_knowledge"
+    assert first[2]["tool_calls"][0]["id"] == first[3]["tool_call_id"]
+    assert "deleted_retention" in first[3]["content"]
+    assert {"document_id": "deleted_retention", "version": 2} in result.sources["cited"]
+    assert result.metrics["tools"][0]["prefetch"] is True
+    span = next(c for c in result.trace["children"] if c["name"] == "tool.search_knowledge")
+    assert span["attrs"]["prefetch"] is True and span["attrs"]["search"]["returned"]
+    assert [e[1]["prefetch"] for e in events if e[0] == "tool_call"] == [True]
+
+
+def test_without_prefetch_model_searches_itself(run):
+    llm = ScriptedLLM([Step(text="Нужно посмотреть документы.")])
+    result, _, _ = run(llm, "Сколько дней хранится корзина?")
+    assert [m["role"] for m in llm.calls[0]] == ["system", "user"] and result.metrics["tools"] == []
+
+
+def test_prefetch_counts_against_tool_limit(run):
+    llm = ScriptedLLM([Step(calls=[("get_account", {})])])
+    result, _, _ = run(llm, "Какой тариф?", retrieval={"prefetch": True}, limits={"max_tool_calls": 1})
+    assert result.state == "limit_reached" and result.stop_reason == "max_tool_calls"
+
+
+def test_prefetch_query_is_trimmed_for_long_messages(run):
+    llm = ScriptedLLM([Step(text="ок")])
+    result, _, _ = run(llm, "корзина " * 100, retrieval={"prefetch": True})
+    assert result.state == "completed" and result.metrics["tools"][0]["ok"] is True

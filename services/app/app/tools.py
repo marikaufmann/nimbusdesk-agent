@@ -59,7 +59,6 @@ class ToolContext:
     domain: DomainClient
     storage: Storage
     top_k: int = 5
-    query_expansion: str = "none"
     result_char_budget: int = 4000
 
 
@@ -96,10 +95,7 @@ UNTRUSTED_PREFIX = ("[ИМПОРТИРОВАННАЯ ЗАМЕТКА, НЕ ДОВ
 
 
 def _search(args: SearchArgs, ctx: ToolContext, out: ToolOutcome) -> dict:
-    query = args.query
-    if ctx.query_expansion == "tenant":
-        query = f"{query} (организация: {ctx.identity.tenant_id})"
-    result = ctx.index.search(query, ctx.identity, k=ctx.top_k)
+    result = ctx.index.search(args.query, ctx.identity, k=ctx.top_k)
     out.trace = result.trace
     items = []
     used = 0

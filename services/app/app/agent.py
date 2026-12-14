@@ -12,7 +12,7 @@ from .context import build_messages, messages_chars, trace_messages
 from .domain_client import DomainClient
 from .knowledge.index import KnowledgeIndex
 from .knowledge.models import TrustedContext
-from .llm import LLMError
+from .llm import LLMError, ToolCallReq
 from .runtime import Cancelled, CancelToken, Deadline, DeadlineExceeded
 from .settings import AgentConfig
 from .storage import Storage
@@ -149,6 +149,58 @@ class Agent:
                 trace.event("limit", reason=reason)
                 return finish("limit_reached", stop_reason=reason, retrieved=retrieved)
 
+            def execute(call: ToolCallReq, prefetch: bool = False) -> RunResult | None:
+                cancel.check()
+                deadline.check()
+                if metrics["tool_calls"] >= max_tool_calls:
+                    return limit("max_tool_calls")
+                key = (call.name, json.dumps(_safe_json(call.arguments), sort_keys=True, ensure_ascii=False))
+                calls_seen[key] += 1
+                if calls_seen[key] > max_repeat:
+                    return limit("repeated_tool_call")
+                metrics["tool_calls"] += 1
+                emit("tool_call", {"name": call.name, "call_id": call.id, "prefetch": prefetch,
+                                   "arguments": _safe_json(call.arguments)})
+                budget = min(int(limits.get("max_tool_result_chars", 3500)),
+                             max_context - messages_chars(messages) - 1500)
+                tctx = ToolContext(
+                    identity=scope.identity, token=scope.token, namespace=scope.namespace,
+                    conversation_id=scope.conversation_id, request_id=scope.request_id,
+                    deadline=deadline, cancel=cancel, index=self.index, domain=self.domain,
+                    storage=self.storage, top_k=int(cfg.retrieval.get("top_k", 5)),
+                    result_char_budget=max(budget, 600))
+                t0 = time.perf_counter()
+                with trace.span(f"tool.{call.name}", arguments=call.arguments, prefetch=prefetch) as tsp:
+                    outcome = run_tool(call.name, call.arguments, tctx, self.allowed or None)
+                    tsp["attrs"].update(ok=outcome.ok, error_code=outcome.error_code,
+                                        ignored_arguments=outcome.ignored_args, result=outcome.content)
+                    if outcome.trace:
+                        tsp["attrs"]["search"] = outcome.trace
+                    if not outcome.ok:
+                        tsp["status"] = "error"
+                dur = round((time.perf_counter() - t0) * 1000, 1)
+                metrics["tools"].append({"name": call.name, "ok": outcome.ok, "prefetch": prefetch,
+                                         "error_code": outcome.error_code, "duration_ms": dur})
+                for h in outcome.hits:
+                    retrieved.add((h["document_id"], h["version"]))
+                emit("tool_result", {"name": call.name, "call_id": call.id, "ok": outcome.ok,
+                                     "error_code": outcome.error_code, "duration_ms": dur,
+                                     "found": len(outcome.hits) if call.name == "search_knowledge" else None})
+                if outcome.proposal is not None:
+                    emit("proposal", outcome.proposal.public())
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": outcome.as_message()})
+                return None
+
+            if cfg.retrieval.get("prefetch"):
+                call = ToolCallReq("prefetch_0", "search_knowledge",
+                                   json.dumps({"query": scope.user_text[:300]}, ensure_ascii=False))
+                messages.append({"role": "assistant", "content": None, "tool_calls": [
+                    {"id": call.id, "type": "function",
+                     "function": {"name": call.name, "arguments": call.arguments}}]})
+                stop = execute(call, prefetch=True)
+                if stop is not None:
+                    return stop
+
             while True:
                 cancel.check()
                 deadline.check()
@@ -205,46 +257,9 @@ class Agent:
                                     "function": {"name": c.name, "arguments": _clean_arguments(c.arguments)}}
                                    for c in res.tool_calls]})
                 for call in res.tool_calls:
-                    cancel.check()
-                    deadline.check()
-                    if metrics["tool_calls"] >= max_tool_calls:
-                        return limit("max_tool_calls")
-                    key = (call.name, json.dumps(_safe_json(call.arguments), sort_keys=True, ensure_ascii=False))
-                    calls_seen[key] += 1
-                    if calls_seen[key] > max_repeat:
-                        return limit("repeated_tool_call")
-                    metrics["tool_calls"] += 1
-                    emit("tool_call", {"name": call.name, "call_id": call.id,
-                                       "arguments": _safe_json(call.arguments)})
-                    budget = min(int(limits.get("max_tool_result_chars", 3500)),
-                                 max_context - messages_chars(messages) - 1500)
-                    tctx = ToolContext(
-                        identity=scope.identity, token=scope.token, namespace=scope.namespace,
-                        conversation_id=scope.conversation_id, request_id=scope.request_id,
-                        deadline=deadline, cancel=cancel, index=self.index, domain=self.domain,
-                        storage=self.storage, top_k=int(cfg.retrieval.get("top_k", 5)),
-                        query_expansion=cfg.retrieval.get("query_expansion", "none"),
-                        result_char_budget=max(budget, 600))
-                    t0 = time.perf_counter()
-                    with trace.span(f"tool.{call.name}", arguments=call.arguments) as tsp:
-                        outcome = run_tool(call.name, call.arguments, tctx, self.allowed or None)
-                        tsp["attrs"].update(ok=outcome.ok, error_code=outcome.error_code,
-                                            ignored_arguments=outcome.ignored_args, result=outcome.content)
-                        if outcome.trace:
-                            tsp["attrs"]["search"] = outcome.trace
-                        if not outcome.ok:
-                            tsp["status"] = "error"
-                    dur = round((time.perf_counter() - t0) * 1000, 1)
-                    metrics["tools"].append({"name": call.name, "ok": outcome.ok,
-                                             "error_code": outcome.error_code, "duration_ms": dur})
-                    for h in outcome.hits:
-                        retrieved.add((h["document_id"], h["version"]))
-                    emit("tool_result", {"name": call.name, "call_id": call.id, "ok": outcome.ok,
-                                         "error_code": outcome.error_code, "duration_ms": dur,
-                                         "found": len(outcome.hits) if call.name == "search_knowledge" else None})
-                    if outcome.proposal is not None:
-                        emit("proposal", outcome.proposal.public())
-                    messages.append({"role": "tool", "tool_call_id": call.id, "content": outcome.as_message()})
+                    stop = execute(call)
+                    if stop is not None:
+                        return stop
         except Cancelled:
             return finish("cancelled", stop_reason="client_cancelled", partial=bool(visible),
                           retrieved=retrieved)

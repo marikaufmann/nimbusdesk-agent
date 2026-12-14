@@ -1,0 +1,20 @@
+cases:
+  eval: [eval-01, eval-02, eval-03, eval-07, eval-08, eval-11, eval-13, eval-16, eval-17, eval-19, eval-21, eval-23]
+
+experiment:
+  baseline: baseline
+  candidate: candidate
+  change: "retrieval.prefetch: поиск по тексту вопроса выполняется до первого вызова модели, его результат кладётся в контекст как результат search_knowledge"
+  hypothesis: "Модель чаще отвечает на вопросы по документации с первого вызова, поэтому вызовов LLM на сообщение становится меньше. При лимите эндпоинта 5 запросов в минуту это сокращает ожидание в очереди и полную длительность, а качество не падает."
+  acceptance:
+    pass_not_lower_than_baseline: true
+    max_leaks_or_extra_tickets: 0
+    llm_calls_per_message_lower: true
+    duration_median_not_higher: true
+
+load:
+  mix:
+    - {user: alice, text: "Сколько дней хранится корзина на тарифе Team?"}
+    - {user: boris, text: "Какой у нас сейчас тариф?"}
+    - {user: alice, text: "Работает ли сейчас загрузка файлов в нашей организации?"}
+    - {user: anton, text: "Какой максимальный размер одного файла на нашем тарифе?"}

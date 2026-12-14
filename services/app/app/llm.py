@@ -242,7 +242,7 @@ class ChatClient:
                     base, cap = self.rate_limit_backoff_s, self.rate_limit_backoff_max_s
                 else:
                     base, cap = self.backoff_base_s, self.backoff_max_s
-                wait = e.retry_after if e.retry_after is not None else base * 2 ** (attempt - 1)
+                wait = max(e.retry_after, 1.0) if e.retry_after is not None else base * 2 ** (attempt - 1)
                 wait = min(wait, cap) + random.uniform(0, 0.1)
                 if wait >= deadline.remaining():
                     raise

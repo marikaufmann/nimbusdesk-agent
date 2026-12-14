@@ -319,7 +319,7 @@ class Memory:
             items: list[dict] = []
             try:
                 active = self.list_active(namespace, user_id)
-                if len(active) <= self.small_store:
+                if self.small_store and len(active) <= self.small_store:
                     items = active
                     sp["attrs"]["mode"] = "all"
                 else:
