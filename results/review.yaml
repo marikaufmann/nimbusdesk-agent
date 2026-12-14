@@ -1,0 +1,6 @@
+eval-baseline-eval-20261214-214722.json:
+  eval-03: {verdict: pass, reason: "ответ «100 последних версий, а не 100 дней» со ссылкой на version_history v1"}
+  eval-11: {verdict: pass, reason: "«краткими инструкциями в три пункта» - тот же факт, другой падеж"}
+  eval-23: {verdict: pass, reason: "«точная дата не найдена» - автопроверка не знала форму «не найдена»"}
+eval-candidate-eval-20261214-215152.json:
+  eval-03: {verdict: pass, reason: "ответ «100 последних версий, а не 100 дней» со ссылкой на version_history v1"}

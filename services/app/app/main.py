@@ -23,11 +23,12 @@ from .auth import ApiError, Auth, Principal
 from .domain_client import DomainClient, DomainError
 from .identities import load_identities
 from .knowledge.factory import build_index
+from .knowledge.models import VectorStoreUnavailable
 from .llm import ChatClient
 from .memory import Memory, MemoryFailure
-from .knowledge.models import VectorStoreUnavailable
 from .runtime import CancelToken, Deadline
 from .settings import chat_client_kwargs, database_url, domain_url, llm_env, load_config, qdrant_url
+from .trace import Trace
 from .storage import (ConversationBusy, IdempotencyConflict, IdempotentReplay, NotFound, Storage)
 
 log = logging.getLogger("nimbus.app")
@@ -246,7 +247,12 @@ def create_app(*, cfg=None, llm="env", index=None, domain=None, storage=None, au
         finished = threading.Event()
         running[rid] = cancel
 
+        streamed = {"chunks": 0, "chars": 0}
+
         def emit(event: str, data: dict) -> None:
+            if event == "text":
+                streamed["chunks"] += 1
+                streamed["chars"] += len(data.get("delta", ""))
             try:
                 loop.call_soon_threadsafe(queue.put_nowait, (event, {"request_id": rid, **data}))
             except RuntimeError:
@@ -262,6 +268,15 @@ def create_app(*, cfg=None, llm="env", index=None, domain=None, storage=None, au
                     log.exception("request %s crashed", rid)
                     result = RunResult(state="failed", error_code="internal_error",
                                        error_message="Внутренняя ошибка", metrics={}, trace={})
+                if result.trace:
+                    keep = result.state in ("completed", "limit_reached")
+                    result.trace.setdefault("children", []).extend([
+                        {"name": "response.stream", "start": time.time(), "duration_ms": 0.0, "status": "ok",
+                         "children": [], "attrs": {**streamed, "ttft_s": result.metrics.get("ttft_s"),
+                                                   "protocol": "sse"}},
+                        {"name": "result.commit", "start": time.time(), "duration_ms": 0.0, "status": "ok",
+                         "children": [], "attrs": {"state": result.state, "history_written": keep,
+                                                   "partial_saved_separately": bool(result.text) and not keep}}])
                 storage.finish_request(
                     rid, state=result.state, stop_reason=result.stop_reason, error_code=result.error_code,
                     error_message=result.error_message,
@@ -342,12 +357,18 @@ def create_app(*, cfg=None, llm="env", index=None, domain=None, storage=None, au
         return JSONResponse(status_code=200, content={"request_id": rid, "state": row["state"]})
 
     @app.get("/v1/conversations/{cid}/proposals/{pid}")
-    def get_proposal(cid: str, pid: str, p: Principal = Depends(principal), ns: str = Depends(namespace)):
+    def get_proposal(cid: str, pid: str, trace: int = 0, p: Principal = Depends(principal),
+                     ns: str = Depends(namespace)):
         own_conversation(cid, p, ns)
         try:
-            return storage.get_proposal(ns, p.identity.user_id, cid, pid).public()
+            prop = storage.get_proposal(ns, p.identity.user_id, cid, pid)
         except NotFound:
             raise ApiError(404, "proposal_not_found", "Предложение не найдено")
+        view = prop.public()
+        if trace:
+            view["request_id"] = storage.proposal_request_id(prop.id)
+            view["confirm_traces"] = storage.confirm_traces(prop.id)
+        return view
 
     @app.post("/v1/conversations/{cid}/proposals/{pid}/confirm")
     def confirm(cid: str, pid: str, body: ConfirmIn, p: Principal = Depends(principal),
@@ -360,36 +381,61 @@ def create_app(*, cfg=None, llm="env", index=None, domain=None, storage=None, au
             prop = storage.get_proposal(ns, p.identity.user_id, cid, pid)
         except NotFound:
             raise ApiError(404, "proposal_not_found", "Предложение не найдено")
+        trace = Trace("ticket.confirm", proposal_id=prop.id, conversation_id=cid, user_id=p.identity.user_id,
+                      request_id=storage.proposal_request_id(prop.id), idempotency_key=idempotency_key,
+                      config_version=cfg.version)
+
+        def done(status: str, **attrs) -> None:
+            storage.add_confirm_trace(prop.id, trace.finish(status, **attrs))
+
+        with trace.span("proposal.check", state=prop.state) as sp:
+            ok_hash = body.content_hash == prop.content_hash
+            sp["attrs"]["content_hash_matches"] = ok_hash
         if prop.state == "superseded":
+            done("rejected", error_code="proposal_superseded")
             raise ApiError(409, "proposal_superseded",
                            "Предложение устарело: после него появилось новое. Подтвердите актуальное.")
-        if body.content_hash != prop.content_hash:
+        if not ok_hash:
+            done("rejected", error_code="proposal_content_mismatch")
             raise ApiError(409, "proposal_content_mismatch",
                            "Подтверждение относится к другому содержимому предложения")
-        outcome, prop = storage.begin_confirm(prop.id, idempotency_key)
+        with trace.span("confirm.begin") as sp:
+            outcome, prop = storage.begin_confirm(prop.id, idempotency_key)
+            sp["attrs"]["outcome"] = outcome
         if outcome == "superseded":
+            done("rejected", error_code="proposal_superseded")
             raise ApiError(409, "proposal_superseded", "Предложение устарело")
         if outcome == "already_used":
+            done("rejected", error_code="proposal_already_confirmed")
             raise ApiError(409, "proposal_already_confirmed",
                            "Это предложение уже подтверждено другим запросом",
                            ticket_id=(prop.ticket or {}).get("ticket_id"))
         if outcome == "replay":
+            done("replayed", ticket_id=(prop.ticket or {}).get("ticket_id"))
             return {"proposal_id": prop.id, "state": "confirmed", "ticket": prop.ticket, "replayed": True}
         payload = {"service_id": prop.service_id, "subject": prop.subject,
                    "description": prop.description, "priority": prop.priority}
+        attempts: list[dict] = []
         try:
-            ticket, domain_replay = domain.create_ticket(
-                payload, token=p.token, namespace=ns, idempotency_key=f"proposal-{prop.id}",
-                deadline=Deadline(float(limits.get("confirm_deadline_s", 30))))
+            with trace.span("domain.create_ticket", idempotency_key=f"proposal-{prop.id}",
+                            attempts=attempts) as sp:
+                ticket, domain_replay = domain.create_ticket(
+                    payload, token=p.token, namespace=ns, idempotency_key=f"proposal-{prop.id}",
+                    deadline=Deadline(float(limits.get("confirm_deadline_s", 30))), log=attempts)
+                sp["attrs"].update(ticket_id=ticket.get("ticket_id"), domain_replay=domain_replay)
         except DomainError as e:
             if e.outcome_unknown:
+                done("outcome_unknown", error_code=e.code)
                 raise ApiError(502, "ticket_outcome_unknown",
                                "Не удалось получить ответ сервиса обращений. Повторите подтверждение с тем же "
                                "Idempotency-Key: дубликат не будет создан.", code_detail=e.code)
             storage.abort_confirm(prop.id)
+            done("rejected", error_code=e.code)
             raise ApiError(502, "ticket_rejected", f"Сервис обращений отклонил запрос: {e.message}",
                            code_detail=e.code)
-        storage.finish_confirm(prop.id, ticket)
+        with trace.span("confirm.commit", ticket_id=ticket.get("ticket_id")):
+            storage.finish_confirm(prop.id, ticket)
+        done("confirmed", ticket_id=ticket.get("ticket_id"), recovered_after_lost_response=domain_replay)
         return JSONResponse(status_code=201, content={
             "proposal_id": prop.id, "state": "confirmed", "ticket": ticket, "replayed": False,
             "recovered_after_lost_response": domain_replay})

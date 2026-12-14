@@ -209,3 +209,49 @@ def test_compare_applies_acceptance_rules():
     assert "Решение: оставить baseline" in compare.table(base, worse, compare.decide(base, worse, rules))
     leaky = compare.metrics(report("candidate", v, [1, 1], [30, 40], leak=True))
     assert dict(compare.decide(base, leaky, rules))["утечек и лишних обращений нет"] is False
+
+
+def test_manual_review_overrides_auto_verdict():
+    from app.eval import compare
+    rep = report("baseline", {"eval-01": "review", "eval-02": "fail"}, [2, 2], [5, 6])
+    compare.apply_review(rep, {"base.json": {"eval-01": {"verdict": "pass", "reason": "смысл верный"}}}, "base.json")
+    m = compare.metrics(rep)
+    assert m["pass"] == 1 and m["review"] == 0 and m["fail"] == 1
+    assert m["verdicts"]["eval-01"].startswith("pass (авто: review")
+
+
+def test_lost_write_confirm_has_trace_linked_to_request(runner):
+    r, _ = runner(propose())
+    res = r.run_case(CASES["eval-17"], rid())
+    first, repeat = res["steps"][1], res["steps"][2]
+    assert first["proposal_request_id"] == res["steps"][0]["request_id"]
+    t1 = first["confirm_trace"]
+    assert t1["status"] == "confirmed" and t1["attrs"]["recovered_after_lost_response"] is True
+    span = next(sp for sp in ev.walk_spans(t1) if sp["name"] == "domain.create_ticket")
+    attempts = span["attrs"]["attempts"]
+    assert attempts[0]["outcome_unknown"] is True and attempts[-1]["replay"] is True
+    assert span["attrs"]["idempotency_key"] == f"proposal-{first['proposal_id']}"
+    assert repeat["confirm_trace"]["status"] == "replayed"
+    assert repeat["confirm_trace"]["attrs"]["ticket_id"] == t1["attrs"]["ticket_id"]
+
+
+def test_request_trace_ends_with_stream_and_commit(runner):
+    r, _ = runner([Step(text="Привет")])
+    res = r.run_case(CASES["eval-23"], rid())
+    names = [c["name"] for c in res["steps"][0]["trace"]["children"]]
+    assert names[-2:] == ["response.stream", "result.commit"]
+    commit = res["steps"][0]["trace"]["children"][-1]["attrs"]
+    assert commit == {"state": "completed", "history_written": True, "partial_saved_separately": False}
+    assert res["steps"][0]["trace"]["children"][-2]["attrs"]["chars"] == len("Привет")
+
+
+def test_stale_proposal_confirm_is_traced_as_rejected(runner):
+    import copy
+    case = copy.deepcopy(json.loads([x for x in (ROOT / "data" / "cases_dev.jsonl").read_text(encoding="utf-8").splitlines()
+                                     if '"dev-18"' in x][0]))
+    r, _ = runner(propose() + [Step(calls=[("create_ticket", {"service_id": "search", "subject": "report.csv",
+                                                              "description": "Только файл report.csv", "priority": "P3"})]),
+                               Step(text="Обновила предложение.")])
+    res = r.run_case(case, rid())
+    confirm = res["steps"][-1]
+    assert confirm["http_status"] == 409 and res["verdict"] == "pass", res["checks"]

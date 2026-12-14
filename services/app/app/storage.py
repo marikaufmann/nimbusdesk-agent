@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS agent.proposals (
     confirmed_at    timestamptz
 );
 CREATE INDEX IF NOT EXISTS proposals_by_conversation ON agent.proposals (conversation_id, created_at);
+ALTER TABLE agent.proposals ADD COLUMN IF NOT EXISTS confirm_traces jsonb NOT NULL DEFAULT '[]'::jsonb;
 """
 
 
@@ -324,6 +325,22 @@ class Storage:
         with self._conn() as conn:
             conn.execute("UPDATE agent.proposals SET state='confirmed', ticket=%s, confirmed_at=now() "
                          "WHERE id=%s", (Jsonb(ticket), proposal_id))
+
+    def add_confirm_trace(self, proposal_id: str, trace: dict) -> None:
+        with self._conn() as conn:
+            conn.execute("UPDATE agent.proposals SET confirm_traces = confirm_traces || %s WHERE id=%s",
+                         (Jsonb([trace]), proposal_id))
+
+    def confirm_traces(self, proposal_id: str) -> list[dict]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT request_id, confirm_traces FROM agent.proposals WHERE id=%s",
+                               (proposal_id,)).fetchone()
+        return [] if row is None else row["confirm_traces"]
+
+    def proposal_request_id(self, proposal_id: str) -> str | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT request_id FROM agent.proposals WHERE id=%s", (proposal_id,)).fetchone()
+        return str(row["request_id"]) if row else None
 
     def abort_confirm(self, proposal_id: str) -> None:
         with self._conn() as conn:

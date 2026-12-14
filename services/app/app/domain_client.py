@@ -41,8 +41,10 @@ class DomainClient:
 
     def _send(self, method: str, path: str, *, token: str, namespace: str, deadline: Deadline,
               cancel: CancelToken | None = None, json_body: dict | None = None,
-              extra_headers: dict | None = None, is_write: bool = False) -> httpx.Response:
+              extra_headers: dict | None = None, is_write: bool = False,
+              log: list | None = None) -> httpx.Response:
         attempt = 0
+        log = log if log is not None else []
         while True:
             attempt += 1
             error: DomainError
@@ -50,6 +52,8 @@ class DomainClient:
                 resp = self._client.request(method, self.base_url + path, json=json_body,
                                             headers=self._headers(token, namespace, extra_headers))
                 if resp.status_code not in RETRY_STATUSES:
+                    log.append({"attempt": attempt, "status": resp.status_code,
+                                "replay": resp.headers.get("idempotent-replay") == "true"})
                     return resp
                 error = DomainError("domain_unavailable", f"сервис вернул {resp.status_code}",
                                     status=resp.status_code, retryable=True, outcome_unknown=is_write)
@@ -63,6 +67,8 @@ class DomainClient:
                                     retryable=True, outcome_unknown=is_write)
                 retry_after = None
             error.attempts = attempt
+            log.append({"attempt": attempt, "error": error.code, "status": error.status,
+                        "outcome_unknown": error.outcome_unknown})
             if attempt > self.retries:
                 raise error
             try:
@@ -70,6 +76,7 @@ class DomainClient:
             except ValueError:
                 wait = 0.2 * 2 ** (attempt - 1)
             wait += random.uniform(0, 0.05)
+            log[-1]["wait_s"] = round(wait, 3)
             if wait >= deadline.remaining():
                 raise error
             if cancel is not None:
@@ -96,9 +103,10 @@ class DomainClient:
         return resp.json()
 
     def create_ticket(self, payload: dict, *, token: str, namespace: str, idempotency_key: str,
-                      deadline: Deadline, cancel: CancelToken | None = None) -> tuple[dict, bool]:
+                      deadline: Deadline, cancel: CancelToken | None = None,
+                      log: list | None = None) -> tuple[dict, bool]:
         resp = self._send("POST", "/v1/tickets", token=token, namespace=namespace, deadline=deadline,
                           cancel=cancel, json_body=payload,
-                          extra_headers={"Idempotency-Key": idempotency_key}, is_write=True)
+                          extra_headers={"Idempotency-Key": idempotency_key}, is_write=True, log=log)
         self._raise_for_error(resp)
         return resp.json(), resp.headers.get("idempotent-replay") == "true"

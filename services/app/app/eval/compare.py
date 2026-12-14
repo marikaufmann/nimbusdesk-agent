@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics
 import sys
 
@@ -17,6 +18,19 @@ def messages(report: dict) -> list[dict]:
 
 def median(xs: list[float]) -> float | None:
     return round(statistics.median(xs), 3) if xs else None
+
+
+def apply_review(report: dict, review: dict, name: str) -> dict:
+    marks = review.get(name) or {}
+    for r in report["results"]:
+        r["auto_verdict"] = r["verdict"]
+        if r["case_id"] in marks:
+            r["verdict"] = marks[r["case_id"]]["verdict"]
+            r["review_reason"] = marks[r["case_id"]].get("reason", "")
+    s = report["summary"]
+    for key in ("pass", "review", "fail"):
+        s[key] = sum(r["verdict"] == key for r in report["results"])
+    return report
 
 
 def metrics(report: dict) -> dict:
@@ -35,11 +49,15 @@ def metrics(report: dict) -> dict:
         "ttft_median_s": median([x["ttft_s"] for x in m if x.get("ttft_s") is not None]),
         "duration_median_s": median([x["duration_s"] for x in m if x.get("duration_s") is not None]),
         "queued_median_s": median([sum(c.get("queued_s") or 0 for c in x.get("llm", [])) for x in m]),
+        "net_duration_median_s": median([x["duration_s"] - sum(c.get("queued_s") or 0 for c in x.get("llm", []))
+                                         for x in m if x.get("duration_s") is not None]),
         "prompt_tokens": sum(x.get("prompt_tokens") or 0 for x in m),
         "completion_tokens": sum(x.get("completion_tokens") or 0 for x in m),
         "cost": round(sum((x.get("cost") or {}).get("amount") or 0 for x in m), 6),
         "currency": next(((x.get("cost") or {}).get("currency") for x in m if x.get("cost")), ""),
-        "verdicts": {r["case_id"]: r["verdict"] for r in report["results"]},
+        "verdicts": {r["case_id"]: r["verdict"] if r.get("auto_verdict", r["verdict"]) == r["verdict"]
+                     else f"{r['verdict']} (авто: {r['auto_verdict']}, {r.get('review_reason', '')})"
+                     for r in report["results"]},
     }
 
 
@@ -65,6 +83,7 @@ def table(base: dict, cand: dict, checks: list[tuple[str, bool]]) -> str:
             ("Медиана до первого текста, с", base["ttft_median_s"], cand["ttft_median_s"]),
             ("Медиана полной длительности, с", base["duration_median_s"], cand["duration_median_s"]),
             ("Медиана ожидания лимита, с", base["queued_median_s"], cand["queued_median_s"]),
+            ("Медиана длительности без ожидания лимита, с", base["net_duration_median_s"], cand["net_duration_median_s"]),
             ("Токены на входе", base["prompt_tokens"], cand["prompt_tokens"]),
             ("Токены на выходе", base["completion_tokens"], cand["completion_tokens"]),
             (f"Стоимость, {base['currency']}", base["cost"], cand["cost"])]
@@ -85,10 +104,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="compare")
     ap.add_argument("baseline")
     ap.add_argument("candidate")
+    ap.add_argument("--review", default=None)
     args = ap.parse_args(argv)
     spec = yaml.safe_load((repo_root() / "config" / "evaluation.yaml").read_text(encoding="utf-8"))
-    base = metrics(json.loads(open(args.baseline, encoding="utf-8").read()))
-    cand = metrics(json.loads(open(args.candidate, encoding="utf-8").read()))
+    review = yaml.safe_load(open(args.review, encoding="utf-8").read()) if args.review else {}
+    reports = []
+    for path in (args.baseline, args.candidate):
+        report = json.loads(open(path, encoding="utf-8").read())
+        reports.append(metrics(apply_review(report, review or {}, os.path.basename(path))))
+    base, cand = reports
     if set(base["verdicts"]) != set(cand["verdicts"]):
         print("Наборы сценариев не совпадают, сравнивать нельзя", file=sys.stderr)
         return 2

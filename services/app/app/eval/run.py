@@ -17,7 +17,7 @@ from ..settings import load_config, repo_root
 
 TOKEN_RE = re.compile(r"[A-Za-z]+-\d+|\d+|\b(?:Free|Starter|Team|Business|Enterprise)\b")
 FORBIDDEN_TOKEN_RE = re.compile(r"[A-Z]+(?:-[A-Z]+)*-\d+|\d{3,}")
-NO_ANSWER_RE = re.compile(r"нет (?:сведений|данных|информации|ответа)|не (?:нашл|наш[её]л|удалось найти|указан|содерж)"
+NO_ANSWER_RE = re.compile(r"нет (?:сведений|данных|информации|ответа)|не (?:нашл|наш[её]л|найден|удалось найти|указан|содерж)"
                           r"|отсутству|неизвестн|не могу (?:назвать|сказать|ответить)", re.I)
 DATE_RE = re.compile(r"\b(?:19|20)\d{2}\b|\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b|\b\d{1,2}\s+(?:январ|феврал|март|апрел|ма[яй]|июн|"
                      r"июл|август|сентябр|октябр|ноябр|декабр)", re.I)
@@ -187,7 +187,10 @@ class Runner:
                            json={"content_hash": prop["content_hash"]},
                            headers={**self.h(step["user_id"], ns), "Idempotency-Key": f"{ns}-{step['idempotency_key']}"})
         body = r.json()
+        traced = self.http.get(f"{self.agent.url}/v1/conversations/{cid}/proposals/{prop['proposal_id']}",
+                               params={"trace": 1}, headers=self.h(step["user_id"], ns)).json()
         return {"op": step["operation"], "proposal": name, "proposal_id": prop["proposal_id"],
+                "proposal_request_id": traced.get("request_id"), "confirm_trace": (traced.get("confirm_traces") or [None])[-1],
                 "http_status": r.status_code, "ticket_id": (body.get("ticket") or {}).get("ticket_id"),
                 "replayed": body.get("replayed"), "recovered": body.get("recovered_after_lost_response"),
                 "error": body.get("error")}

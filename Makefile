@@ -39,14 +39,14 @@ runner-image: .env
 
 eval: runner-image
 	@mkdir -p results
-	$(RUNNER) python -m app.eval.run --config $(CONFIG) --split $(SPLIT) > results/eval-$(CONFIG)-$(SPLIT)-$(STAMP).json
+	$(RUNNER) python -m app.eval.run --config $(CONFIG) --split $(SPLIT) $(if $(CASES),--cases $(CASES),) > results/eval-$(CONFIG)-$(SPLIT)-$(STAMP).json
 	@echo "сохранено: results/eval-$(CONFIG)-$(SPLIT)-$(STAMP).json"
 
 eval-summary: runner-image
 	$(RUNNER) python -m app.eval.run --summary /srv/$(FILE)
 
 compare: runner-image
-	$(RUNNER) python -m app.eval.compare /srv/$(BASE) /srv/$(CAND)
+	$(RUNNER) python -m app.eval.compare /srv/$(BASE) /srv/$(CAND) $(if $(wildcard results/review.yaml),--review /srv/results/review.yaml,)
 
 load: runner-image
 	@mkdir -p results
